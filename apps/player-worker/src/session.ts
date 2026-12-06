@@ -20,7 +20,7 @@ export async function loadSession(c: Context<App>): Promise<{ user: UserRow; ses
     c.env.DB,
     `SELECT s.id AS session_id, s.csrf, s.created_at AS session_created, s.expires_at,
             u.id, u.public_id, u.handle, u.display_name, u.auth_hash, u.salt, u.kdf_iterations,
-            u.status, u.reputation, u.created_at, u.last_seen_at
+            u.status, u.reputation, u.created_at, u.last_seen_at, u.tutorial_done
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = ?`,
     id,
@@ -50,6 +50,7 @@ export async function loadSession(c: Context<App>): Promise<{ user: UserRow; ses
     reputation: row.reputation,
     created_at: row.created_at,
     last_seen_at: row.last_seen_at,
+    tutorial_done: row.tutorial_done ?? 0,
   };
   return { user, session };
 }

@@ -34,6 +34,7 @@ import { getRegions, launchOperation, setDecision, tickDueOperations } from "./w
 import { createAlliance, createOffer, joinAlliance, leaveAlliance, listAlliances, listDiplomacy, respondOffer } from "./diplomacy.js";
 import { notifyCountry, unreadCount } from "./notify.js";
 import { isPaused } from "./pause.js";
+import { COUNTRY_BY_CODE, importPremium } from "@dominion/core";
 import { deleteMessage, listMessages, postMessage, reportMessage, resolveChannel } from "./chat.js";
 
 export const routes = new Hono<App>();
@@ -170,6 +171,7 @@ routes.get("/api/me", async (c) => {
     user: publicUser(s.user),
     csrf: s.session.csrf,
     unread: await unreadCount(c.env.DB, s.user.id),
+    tutorialDone: Boolean((s.user as unknown as { tutorial_done?: number }).tutorial_done),
     country: country ? { id: country.id, code: country.code, iso2: country.iso2, nameFa: country.name_fa } : null,
   });
 });
@@ -398,6 +400,12 @@ routes.get("/api/dashboard", async (c) => {
     alerts,
     news: events.map((e) => ({ id: e.id, category: e.category, template: e.template_key, payload: JSON.parse(e.payload_json), at: e.created_at })),
     world: { owned: owned?.n ?? 0, total: 196, rank: rank?.n ?? null },
+    currency: {
+      code: COUNTRY_BY_CODE.get(country.code)?.currency ?? "USD",
+      fxBp: ctx.state.fx_bp,
+      inflationBp: ctx.state.inflation_bp,
+      localPerCredit: Math.round((10000 / Math.max(1, ctx.state.fx_bp)) * 100) / 100,
+    },
     onboarding,
     modifiers: {
       energy: flows.energyProd,
@@ -435,7 +443,7 @@ routes.get("/api/buildings", async (c) => {
   );
   const catalogue = BUILDINGS.map((b) => ({
     ...b,
-    cost: buildingCost(b, ctx.profile, country.gdp, ctx.buildings.find((x) => x.key === b.key)?.level ?? 0),
+    cost: buildingCost(b, ctx.profile, country.gdp, ctx.buildings.find((x) => x.key === b.key)?.level ?? 0, ctx.state.fx_bp),
     level: ctx.buildings.find((x) => x.key === b.key)?.level ?? 0,
     active: orders.find((o) => o.key === b.key) ?? null,
   }));
@@ -467,7 +475,7 @@ routes.post("/api/buildings", async (c) => {
     );
     if (active) return { status: 409, data: { error: "already_building" } };
 
-    const cost = buildingCost(def, ctx.profile, country.gdp, level);
+    const cost = buildingCost(def, ctx.profile, country.gdp, level, ctx.state.fx_bp);
     const steel = await one<{ amount: number }>(c.env.DB, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'steel'", country.id);
     const rare = await one<{ amount: number }>(c.env.DB, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'rare_minerals'", country.id);
     if (ctx.state.treasury < cost.money) return { status: 400, data: { error: "insufficient_funds" } };
@@ -530,7 +538,7 @@ routes.get("/api/research", async (c) => {
   return ok(c, {
     active: active ? { tech: active.tech_key, completeAt: active.complete_at, startedAt: active.started_at } : null,
     unlocked: ctx.techs,
-    catalogue: TECHS.map((t) => ({ ...t, cost: techCost(t, country.gdp), unlocked: ctx.techs.includes(t.key) })),
+    catalogue: TECHS.map((t) => ({ ...t, cost: techCost(t, country.gdp, ctx.state.fx_bp), unlocked: ctx.techs.includes(t.key) })),
     treasury: ctx.state.treasury,
   });
 });
@@ -551,7 +559,7 @@ routes.post("/api/research", async (c) => {
     if (ctx.techs.includes(def.key)) return { status: 409, data: { error: "already_unlocked" } };
     const active = await one<{ id: number }>(c.env.DB, "SELECT id FROM research_projects WHERE country_id = ? AND status = 'active'", country.id);
     if (active) return { status: 409, data: { error: "research_in_progress" } };
-    const cost = techCost(def, country.gdp);
+    const cost = techCost(def, country.gdp, ctx.state.fx_bp);
     if (ctx.state.treasury < cost.money) return { status: 400, data: { error: "insufficient_funds" } };
     const completeAt = iso(Date.now() + cost.hours * 3600_000);
     try {
@@ -591,7 +599,11 @@ routes.get("/api/market", async (c) => {
     resource,
   );
   const balances = await all<{ resource: string; amount: number }>(c.env.DB, "SELECT resource, amount FROM country_resources WHERE country_id = ?", country.id);
-  return ok(c, { resource, book, mine, balances, feeBp: 60, treasury: (await one<{ treasury: number }>(c.env.DB, "SELECT treasury FROM country_state WHERE country_id = ?", country.id))?.treasury ?? 0 });
+  const st = await one<{ treasury: number; fx_bp: number }>(c.env.DB, "SELECT treasury, fx_bp FROM country_state WHERE country_id = ?", country.id);
+  return ok(c, {
+    resource, book, mine, balances, feeBp: 60, treasury: st?.treasury ?? 0,
+    currency: { code: COUNTRY_BY_CODE.get(country.code)?.currency ?? "USD", fxBp: st?.fx_bp ?? 10000, localPerCredit: Math.round((10000 / Math.max(1, st?.fx_bp ?? 10000)) * 100) / 100 },
+  });
 });
 
 routes.post("/api/market/orders", async (c) => {
@@ -796,6 +808,57 @@ routes.get("/api/profile/player/:handle", async (c) => {
   });
 });
 
+routes.post("/api/currency", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const country = await ownedCountry(c.env.DB, user.id);
+  if (!country) return fail(c, "no_country", 409);
+  if (await isPaused(c.env.DB)) return fail(c, "world_paused", 423);
+  const left = await rateLimit(c.env.DB, `fx:${country.id}`, 1, 43200);
+  if (left <= 0) return fail(c, "currency_cooldown", 429);
+  const body = await c.req.json().catch(() => null);
+  const action = String(body?.action ?? "");
+  const st = await one<{ treasury: number; fx_bp: number; satisfaction_bp: number }>(
+    c.env.DB,
+    "SELECT treasury, fx_bp, satisfaction_bp FROM country_state WHERE country_id = ?",
+    country.id,
+  );
+  if (!st) return fail(c, "state_missing", 500);
+  const nowIso = now();
+  if (action === "devalue") {
+    const amount = Math.round(country.gdp * 0.012);
+    const fx = Math.max(4000, st.fx_bp - 1200);
+    const inflation = Math.max(0, Math.min(10000, Math.round(((10000 - fx) / Math.max(1, fx)) * 10000)));
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE country_state SET treasury = treasury + ?, fx_bp = ?, inflation_bp = ?, satisfaction_bp = MAX(0, satisfaction_bp - 350) WHERE country_id = ?").bind(amount, fx, inflation, country.id),
+      c.env.DB.prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'currency', 'credit', ?, 'currency.devalue', ?)").bind(country.id, amount, nowIso),
+      c.env.DB.prepare("INSERT INTO game_events (category, severity, actor_country_id, template_key, payload_json, created_at) VALUES ('economy', 1, ?, 'currency.devalue', ?, ?)").bind(country.id, JSON.stringify({ country: country.name_fa, fx }), nowIso),
+    ]);
+    return ok(c, { fxBp: fx, treasury: st.treasury + amount });
+  }
+  if (action === "support") {
+    const cost = Math.round(country.gdp * 0.015);
+    if (st.treasury < cost) return fail(c, "insufficient_funds", 400);
+    const fx = Math.min(14000, st.fx_bp + 800);
+    const inflation = Math.max(0, Math.min(10000, Math.round(((10000 - fx) / Math.max(1, fx)) * 10000)));
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE country_state SET treasury = treasury - ?, fx_bp = ?, inflation_bp = ?, satisfaction_bp = MIN(10000, satisfaction_bp + 120) WHERE country_id = ? AND treasury >= ?").bind(cost, fx, inflation, country.id, cost),
+      c.env.DB.prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'currency', 'debit', ?, 'currency.support', ?)").bind(country.id, cost, nowIso),
+    ]);
+    return ok(c, { fxBp: fx, treasury: st.treasury - cost });
+  }
+  return fail(c, "invalid_action", 400);
+});
+
+routes.post("/api/tutorial/done", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  await run(c.env.DB, "UPDATE users SET tutorial_done = 1 WHERE id = ?", user.id);
+  return ok(c, { done: true });
+});
+
 routes.post("/api/dev/force-tick", async (c) => {
   if (c.env.ENVIRONMENT !== "development") return fail(c, "not_found", 404);
   await run(c.env.DB, "UPDATE operations SET next_tick_at = ? WHERE status = 'active'", iso(Date.now() - 1000));
@@ -880,14 +943,15 @@ routes.get("/api/military", async (c) => {
     country.id,
     country.id,
   );
+  const fx = (await one<{ fx_bp: number }>(c.env.DB, "SELECT fx_bp FROM country_state WHERE country_id = ?", country.id))?.fx_bp ?? 10000;
   return ok(c, {
     country: { id: country.id, nameFa: country.name_fa, iso2: country.iso2, gdp: country.gdp },
-    launchCost: { money: Math.round(country.gdp * 0.002), oil: Math.round(profile.oilCap * 0.5 * 1000) },
+    launchCost: { money: Math.round(country.gdp * 0.002 * importPremium(fx)), oil: Math.round(profile.oilCap * 0.5 * 1000) },
     summary,
     units: summary.units,
     catalogue: UNITS.map((u) => ({
       ...u,
-      cost: unitCost(u, profile, country.gdp, 1),
+      cost: unitCost(u, profile, country.gdp, 1, fx),
     })),
     regions,
     operations: ops,
@@ -907,7 +971,7 @@ routes.post("/api/military/recruit", async (c) => {
     const batches = Number(body?.batches ?? 1);
     const profile = JSON.parse(country.profile_json);
     try {
-      const res = await recruit(c.env.DB, country, profile, type, batches);
+      const res = await recruit(c.env.DB, country, profile, type, batches, (await one<{ fx_bp: number }>(c.env.DB, "SELECT fx_bp FROM country_state WHERE country_id = ?", country.id))?.fx_bp ?? 10000);
       return { status: 201, data: res };
     } catch (e) {
       if (e instanceof HTTPException) return { status: e.status, data: { error: e.message } };

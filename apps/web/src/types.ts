@@ -2,6 +2,7 @@ export interface Me {
   user: { id: string; handle: string; displayName: string; reputation: number; createdAt: string } | null;
   csrf?: string;
   unread?: number;
+  tutorialDone?: boolean;
   country?: { id: number; code: string; iso2: string; nameFa: string } | null;
 }
 
@@ -44,6 +45,7 @@ export interface DashboardData {
   techs: string[];
   buildings: { key: string; level: number }[];
   onboarding?: { built: boolean; army: boolean; traded: boolean; researched: boolean };
+  currency?: { code: string; fxBp: number; inflationBp: number; localPerCredit: number };
 }
 
 export interface BookData {
@@ -55,6 +57,7 @@ export interface BookData {
   balances: { resource: string; amount: number }[];
   feeBp: number;
   treasury: number;
+  currency: { code: string; fxBp: number; localPerCredit: number };
 }
 export interface OrderRow {
   id: number; country_id: number; side: "buy" | "sell"; price: number; quantity: number; filled: number; country_name?: string;

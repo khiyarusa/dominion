@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { THEMES, applyTheme, initialTheme } from "../theme";
 import { api, errorFa } from "../api";
 import type { Me } from "../types";
 import { fnum, since } from "../format";
@@ -7,6 +8,7 @@ import { IconGear, IconLogout, IconShield } from "../icons";
 export function Settings({ me, onLogout, notify }: { me: Me; onLogout: () => void; notify: (m: string, t?: "ok" | "err") => void }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [theme, setTheme] = useState(initialTheme());
 
   async function logout() {
     setBusy(true);
@@ -28,6 +30,18 @@ export function Settings({ me, onLogout, notify }: { me: Me; onLogout: () => voi
           <div className="sub">حساب، امنیت و اطلاعات سامانه</div>
         </div>
       </div>
+
+      <section className="card">
+        <div className="card-head"><div className="card-title">ظاهر</div></div>
+        <div className="theme-grid">
+          {THEMES.map((t) => (
+            <button key={t.key} className={`theme-card ${theme === t.key ? "on" : ""}`} onClick={() => { applyTheme(t.key); setTheme(t.key); }}>
+              <span className="sw">{t.swatch.map((c) => <i key={c} style={{ background: c }} />)}</span>
+              {t.fa}
+            </button>
+          ))}
+        </div>
+      </section>
 
       <section className="card">
         <div className="card-head"><div className="card-title">حساب فرماندهی</div><IconGear style={{ width: 18, height: 18, color: "var(--muted)" }} /></div>
@@ -56,8 +70,8 @@ export function Settings({ me, onLogout, notify }: { me: Me; onLogout: () => voi
       <section className="card">
         <div className="card-head"><div className="card-title">درباره جهان</div></div>
         <div className="row"><div className="row-main"><div className="row-title">واحد پول</div><div className="row-sub">«اعتبار» واحد مشترک مالی جهان است؛ همهٔ خزانه‌ها و معامله‌ها با آن حساب می‌شوند.</div></div></div>
-        <div className="row"><div className="row-main"><div className="row-title">یک جهان مشترک</div><div className="row-sub">بدون ریست و بدون کشور شبیه‌سازی‌شده</div></div></div>
-        <div className="row"><div className="row-main"><div className="row-title">کشورهای بدون فرمانده</div><div className="row-sub">کاملاً خاموش؛ نه تولید، نه تجارت، نه جنگ</div></div></div>
+        <div className="row"><div className="row-main"><div className="row-title">یک جهان مشترک</div><div className="row-sub">بدون ریست؛ تاریخ جهان انباشته می‌شود.</div></div></div>
+        
         <div className="row"><div className="row-main"><div className="row-title">نسخه</div><div className="row-sub">DOMINION 0.1.0 · Cloudflare Free Tier</div></div><span className="pill">{fnum(196)} کشور</span></div>
       </section>
 

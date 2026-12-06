@@ -99,10 +99,11 @@ export async function recruit(
   profile: CountryProfile,
   type: UnitKey,
   batches: number,
+  fxBp = 10000,
 ): Promise<{ type: string; troops: number; readinessBp: number }> {
   if (!Number.isInteger(batches) || batches < 1 || batches > 20) throw new HTTPException(400, { message: "invalid_batches" });
   const def = unitDef(type);
-  const cost = unitCost(def, profile, country.gdp, batches);
+  const cost = unitCost(def, profile, country.gdp, batches, fxBp);
   const state = await one<{ treasury: number }>(db, "SELECT treasury FROM country_state WHERE country_id = ?", country.id);
   if (!state) throw new HTTPException(500, { message: "state_missing" });
   if (state.treasury < cost.money) throw new HTTPException(400, { message: "insufficient_funds" });

@@ -33,6 +33,11 @@ const token = res.headers.get("set-cookie").match(/dmn_sid=([^;]+)/)[1];
 const meRes = await fetch(`${BASE}/api/me`, { headers: { cookie: `dmn_sid=${token}` } });
 const meBody = await meRes.json();
 if (meBody.ok && meBody.data.csrf) {
+  await fetch(`${BASE}/api/tutorial/done`, {
+    method: "POST",
+    headers: { cookie: `dmn_sid=${token}`, "content-type": "application/json", "x-csrf": meBody.data.csrf },
+    body: "{}",
+  }).catch(() => {});
   await fetch(`${BASE}/api/chat`, {
     method: "POST",
     headers: { cookie: `dmn_sid=${token}`, "content-type": "application/json", "x-csrf": meBody.data.csrf },

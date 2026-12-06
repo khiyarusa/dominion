@@ -443,7 +443,7 @@ function CountryDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             <div className="kpi"><div className="k">GDP</div><div className="v" style={{ fontSize: 18 }}>{(data.country.gdp / 1e9).toFixed(0)}B</div></div>
             <div className="kpi"><div className="k">خزانه</div><div className="v" style={{ fontSize: 18 }}>{data.state ? (data.state.treasury / 1e9).toFixed(2) + " میلیارد" : "—"}</div></div>
             <div className="kpi"><div className="k">ارتش</div><div className="v" style={{ fontSize: 18 }}>{data.army.qty}</div><div className="d">آمادگی {Math.round(data.army.readiness / 100)}%</div></div>
-            <div className="kpi"><div className="k">تأسیسات فعال</div><div className="v" style={{ fontSize: 18 }}>{data.buildings}</div></div>
+            <div className="kpi"><div className="k">ارزش پول ملی</div><div className="v" style={{ fontSize: 18 }}>{data.state ? ((data.state.fx_bp ?? 10000) / 100).toFixed(0) + "%" : "—"}</div></div>
           </div>
           <h3 style={{ marginTop: 14 }}>مناطق</h3>
           {data.regions.map((r: any) => (

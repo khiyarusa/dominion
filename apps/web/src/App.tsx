@@ -3,6 +3,7 @@ import { api, errorFa, setCsrf } from "./api";
 import type { Me } from "./types";
 import { Shell } from "./Shell";
 import { Splash, Toast } from "./ui";
+import { Tutorial } from "./Tutorial";
 import { Auth } from "./pages/Auth";
 import { Select } from "./pages/Select";
 import { Dashboard } from "./pages/Dashboard";
@@ -64,6 +65,18 @@ export function App() {
 
   if (!me.country) {
     return <Select onDone={refresh} />;
+  }
+
+  if (me.tutorialDone === false) {
+    return (
+      <Tutorial
+        country={me.country.nameFa}
+        onDone={async () => {
+          try { await api("/tutorial/done", { method: "POST", body: "{}" }); } catch { /* ignore */ }
+          await refresh();
+        }}
+      />
+    );
   }
 
   const current = me;

@@ -165,7 +165,7 @@ export function Select({ onDone }: { onDone: () => void }) {
               <div className="ai" />
               <div>
                 <div className="alert-title">این انتخاب برگشت‌پذیر نیست</div>
-                <div className="alert-hint">تا زمان شکست نظامی یا تصمیم مدیریتی، فرمانده این کشور شما هستید. کشورهای بدون فرمانده شبیه‌سازی نمی‌شوند.</div>
+                <div className="alert-hint">تا زمان شکست نظامی یا تصمیم مدیریتی، فرمانده این کشور شمایید.</div>
               </div>
             </div>
 

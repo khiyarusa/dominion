@@ -67,12 +67,15 @@ export function Market({ notify }: { notify: (m: string, t?: "ok" | "err") => vo
     <div className="page">
       <div className="page-head">
         <div>
-          <div className="eyebrow">PLAYER-DRIVEN MARKET</div>
+          <div className="eyebrow">MARKET</div>
           <h1 className="h1">بازار بین‌المللی</h1>
-          <div className="sub">هر معامله فقط بین کشورهای واقعی انجام می‌شود؛ هیچ بازارساز رباتی وجود ندارد.</div>
+          <div className="sub">قیمت را عرضه و تقاضای کشورها تعیین می‌کند.</div>
         </div>
       </div>
 
+      {data?.currency && (
+        <div className="hint">۱ اعتبار = {fnum(data.currency.localPerCredit, 2)} {data.currency.code} · قیمت‌ها به اعتبار</div>
+      )}
       <div className="chips" style={{ flexWrap: "nowrap", overflowX: "auto" }}>
         {RESOURCES.map((r) => (
           <button key={r.key} className={`chip ${resource === r.key ? "on" : ""}`} onClick={() => setResource(r.key)}>{r.fa}</button>

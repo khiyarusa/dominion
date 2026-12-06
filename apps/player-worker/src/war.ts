@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { REGION_KINDS, STANCES, battlePower, seededRandom } from "@dominion/core";
+import { REGION_KINDS, STANCES, battlePower, importPremium, seededRandom } from "@dominion/core";
 import { all, iso, one, run, type CountryRow } from "./db.js";
 import { adjustReadiness, applyLosses, loadUnits, unitDef } from "./military.js";
 import { notifyCountry, notifyUser } from "./notify.js";
@@ -126,9 +126,9 @@ export async function launchOperation(
   }
   if (totalCommitted <= 0) throw new HTTPException(400, { message: "no_units_committed" });
 
-  const state = await one<{ treasury: number }>(db, "SELECT treasury FROM country_state WHERE country_id = ?", attacker.id);
+  const state = await one<{ treasury: number; fx_bp: number }>(db, "SELECT treasury, fx_bp FROM country_state WHERE country_id = ?", attacker.id);
   const profile = JSON.parse(attacker.profile_json) as { oilCap: number };
-  const costMoney = Math.round(attacker.gdp * 0.002);
+  const costMoney = Math.round(attacker.gdp * 0.002 * importPremium(state?.fx_bp ?? 10000));
   const costOil = Math.round(profile.oilCap * 0.5 * 1000);
   if (!state || state.treasury < costMoney) throw new HTTPException(400, { message: "insufficient_funds" });
   const oil = await one<{ amount: number }>(db, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'oil'", attacker.id);
@@ -331,7 +331,7 @@ export async function tickOperation(db: D1Database, opId: number): Promise<void>
   );
   const kind = REGION_KINDS[region.kind] ?? REGION_KINDS.border!;
   const fort = 1 + region.fortification * 0.08;
-  const defPower = Math.max(40, Math.round(defBase * kind.defense * fort * 1.15));
+  const defPower = Math.max(40, Math.round(defBase * kind.defense * fort * 1.15 * 0.45));
 
   const ratio = atkPower / Math.max(1, defPower);
   let deltaBp = Math.round((ratio - 1) * 900);

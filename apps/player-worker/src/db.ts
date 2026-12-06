@@ -34,6 +34,7 @@ export interface UserRow {
   reputation: number;
   created_at: string;
   last_seen_at: string | null;
+  tutorial_done?: number;
 }
 
 export interface CountryRow {

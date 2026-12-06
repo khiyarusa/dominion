@@ -1,9 +1,11 @@
 import {
   BUILDINGS,
+  ECON,
   TECHS,
   dailyFlows,
   modifiersFrom,
   controlFactor as computeControl,
+  importPremium,
   type BuildingKey,
   type CountryProfile,
   type DailyFlows,
@@ -56,7 +58,7 @@ export async function loadGame(db: D1Database, countryId: number): Promise<GameC
     buildings,
     techs,
     control: computeControl(regions, countryId),
-    militaryUpkeep: await militaryUpkeep(db, countryId, country.gdp),
+    militaryUpkeep: Math.round((await militaryUpkeep(db, countryId, country.gdp)) * importPremium(state.fx_bp)),
     warExhaustionBp: state.war_exhaustion_bp ?? 0,
   };
 }
@@ -75,6 +77,7 @@ export function flowsFor(ctx: GameCtx): DailyFlows {
     mods,
     militaryUpkeep: ctx.militaryUpkeep,
     controlFactor: ctx.control * exhaustion,
+    fxBp: ctx.state.fx_bp,
   });
 }
 
@@ -178,6 +181,24 @@ export async function settleCountry(db: D1Database, countryId: number): Promise<
     if (stability < 6000) stability += Math.ceil(20 * days);
     if (satisfaction < 6000) satisfaction += Math.ceil(20 * days);
   }
+  const fx = ctx.state.fx_bp;
+  const debtRatio = ctx.state.debt / Math.max(1, ctx.country.gdp);
+  const target = Math.max(
+    ECON.fxMin,
+    Math.min(
+      ECON.fxMax,
+      ECON.fxTargetBase +
+        (stability - 6000) * 0.4 -
+        ctx.warExhaustionBp * 0.6 -
+        debtRatio * 2000 +
+        (ctx.state.treasury + treasuryDelta >= 0 ? 250 : -400),
+    ),
+  );
+  const newFx = Math.max(ECON.fxMin, Math.min(ECON.fxMax, Math.round(fx + (target - fx) * ECON.fxMoveRate * Math.min(3, days))));
+  const inflation = Math.max(0, Math.min(10000, Math.round(((10000 - newFx) / Math.max(1, newFx)) * 10000)));
+  if (newFx < 7000) satisfaction -= Math.ceil(55 * days);
+  if (newFx > 11000) satisfaction += Math.ceil(10 * days);
+
   stability = Math.max(0, Math.min(10000, stability));
   satisfaction = Math.max(0, Math.min(10000, satisfaction));
 
@@ -191,10 +212,11 @@ export async function settleCountry(db: D1Database, countryId: number): Promise<
     db
       .prepare(
         `UPDATE country_state
-            SET treasury = treasury + ?, stability_bp = ?, satisfaction_bp = ?, last_settled_at = ?, updated_at = ?
+            SET treasury = treasury + ?, stability_bp = ?, satisfaction_bp = ?, fx_bp = ?, inflation_bp = ?,
+                last_settled_at = ?, updated_at = ?
           WHERE country_id = ? AND last_settled_at = ?`,
       )
-      .bind(treasuryDelta, stability, satisfaction, newLast, newLast, countryId, ctx.state.last_settled_at),
+      .bind(treasuryDelta, stability, satisfaction, newFx, inflation, newLast, newLast, countryId, ctx.state.last_settled_at),
   ];
 
   for (const d of deltas) {

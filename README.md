@@ -4,7 +4,7 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 
 - **Player:** https://dominion-player.z-e-u-s-r2oat3.workers.dev
 - **Admin (independent):** https://dominion-admin.z-e-u-s-r2oat3.workers.dev
-- **Status:** Live on Cloudflare Free Tier ($0/month). Economy (currency: «اعتبار»), construction, research, market, military, territory, war, diplomacy, alliances, chat, profiles, notifications, world-status map, and a redesigned admin console (analytics, announcements, moderation, world control, integrity checks, password/TOTP security). 14 unit tests, CI, D1 backup and a verified restore drill.
+- **Status:** Live on Cloudflare Free Tier ($0/month). Economy (credits + national FX), construction, research, market, military, territory, war, diplomacy, alliances, chat, profiles, notifications, world-status map, and a redesigned admin console (analytics, announcements, moderation, world control, integrity checks, password/TOTP security). 14 unit tests, CI, D1 backup, a verified restore drill, a 60-country engine simulation, and four UI themes.
 - **Owner directive applied:** fully free, Cloudflare-only, portable to MySQL/VPS later.
 
 ## Documents
@@ -16,6 +16,8 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 | [STAGE_4_REPORT.md](docs/STAGE_4_REPORT.md) | Social chat, profiles, onboarding, analytics, moderation, CI, backup |
 | [STAGE_5_REPORT.md](docs/STAGE_5_REPORT.md) | Security/concurrency probes, integrity reconciliation, load numbers, restore drill, acceptance matrix |
 | [RELEASE_2026-12-06.md](docs/RELEASE_2026-12-06.md) | Readability overhaul, world map, admin console redesign, admin login |
+| [RELEASE_2026-12-06-FX.md](docs/RELEASE_2026-12-06-FX.md) | National currency, tutorial, themes, 60-country simulation |
+| [CURRENCY_MODEL.md](docs/CURRENCY_MODEL.md) | Exchange-rate and war-cost model |
 | [BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | D1 export and restore drill |
 | [FREE_TIER_ARCHITECTURE.md](docs/FREE_TIER_ARCHITECTURE.md) | D1/client-KDF/workers.dev deviations and the MySQL/VPS migration path |
 | [PROJECT_STATE.md](docs/PROJECT_STATE.md) | Living checklist |

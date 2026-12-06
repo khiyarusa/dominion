@@ -169,6 +169,7 @@ export interface EconomyInput {
   mods: Modifiers;
   militaryUpkeep?: number;
   controlFactor?: number;
+  fxBp?: number;
 }
 
 export const ECON = {
@@ -180,6 +181,10 @@ export const ECON = {
   buildingUpkeepPctPerLevel: 0.00002,
   debtDailyBp: 35,
   maxCatchupHours: 72,
+  fxTargetBase: 10000,
+  fxMoveRate: 0.06,
+  fxMin: 4000,
+  fxMax: 14000,
 };
 
 export function dailyFlows(i: EconomyInput): DailyFlows {
@@ -203,7 +208,8 @@ export function dailyFlows(i: EconomyInput): DailyFlows {
   const rareProd = profile.rareCap * mods.steel * all * industryFactor * control;
 
   const compliance = clamp(0.78 + (i.satisfactionBp / 10000) * 0.22 + (mods.tax - 1), 0.55, 1.02);
-  const revenue = (i.gdp * (i.taxBp / 10000) / 365) * compliance;
+  const fx = (i.fxBp ?? 10000) / 10000;
+  const revenue = (i.gdp * (i.taxBp / 10000) / 365) * compliance * Math.max(0.25, fx);
   const costs =
     (i.gdp * (ECON.civilPct + ECON.infraPct)) / 365 +
     i.debt * (ECON.debtDailyBp / 10000) +
@@ -219,18 +225,22 @@ export function dailyFlows(i: EconomyInput): DailyFlows {
   };
 }
 
-export function buildingCost(def: BuildingDef, profile: CountryProfile, gdp: number, level: number) {
+export function importPremium(fxBp: number): number {
+  return 1 + Math.max(0, (10000 - fxBp) / 10000) * 0.8;
+}
+
+export function buildingCost(def: BuildingDef, profile: CountryProfile, gdp: number, level: number, fxBp = 10000) {
   const mult = 1 + 0.9 * level;
   return {
-    money: Math.round(def.moneyPctOfGdp * gdp * mult),
+    money: Math.round(def.moneyPctOfGdp * gdp * mult * importPremium(fxBp)),
     steel: Math.round(def.steelDays * profile.steelCap * mult),
     rare: Math.round(def.rareDays * profile.rareCap * mult),
     hours: Math.round(def.hours * (1 + 0.8 * level)),
   };
 }
 
-export function techCost(def: TechDef, gdp: number) {
-  return { money: Math.round(def.moneyPctOfGdp * gdp), hours: def.hours };
+export function techCost(def: TechDef, gdp: number, fxBp = 10000) {
+  return { money: Math.round(def.moneyPctOfGdp * gdp * importPremium(fxBp)), hours: def.hours };
 }
 
 export const TAX_MIN_BP = 500;
@@ -281,10 +291,10 @@ export const UNITS: UnitDef[] = [
 
 export const UNIT_BATCH = 10;
 
-export function unitCost(def: UnitDef, profile: CountryProfile, gdp: number, batches = 1) {
+export function unitCost(def: UnitDef, profile: CountryProfile, gdp: number, batches = 1, fxBp = 10000) {
   const b = batches * UNIT_BATCH;
   return {
-    money: Math.round(def.moneyPctOfGdp * gdp * batches),
+    money: Math.round(def.moneyPctOfGdp * gdp * batches * importPremium(fxBp)),
     steel: Math.round(def.steelDays * profile.steelCap * batches),
     alu: Math.round(def.aluDays * profile.aluCap * batches),
     rare: Math.round(def.rareDays * profile.rareCap * batches),

@@ -88,7 +88,7 @@ export function World({ notify, me }: { notify: (m: string, t?: "ok" | "err") =>
         </section>
       )}
 
-      <p className="attribution">اخبار فقط از رویدادهای ثبت‌شده تولید می‌شوند؛ هیچ نتیجه‌ای ساختگی نیست. نقشه جهان در مرحله بعد اضافه می‌شود.</p>
+      <p className="attribution">اخبار فقط از رویدادهای ثبت‌شده ساخته می‌شوند. داده‌های مرجع: mledoze/countries، بانک جهانی، Natural Earth.</p>
 
       <Sheet open={profileOpen} onClose={() => setProfileOpen(false)} title={profile?.country?.nameFa ?? ""} subtitle={profile ? `${profile.country.nameEn} · ${profile.country.iso2}` : ""}>
         {profile && (
