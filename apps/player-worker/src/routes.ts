@@ -26,7 +26,7 @@ import {
   type ResourceKey,
 } from "@dominion/core";
 import { all, iso, one, run, type CountryRow, type StateRow, type UserRow } from "./db.js";
-import { createSession, destroySession, requireUser, assertCsrf, loadSession, rateLimit, type App } from "./session.js";
+import { createSession, destroySession, requireUser, assertCsrf, clientIp, loadSession, rateLimit, type App } from "./session.js";
 import { completeDue, dailySnapshot, flowsFor, loadGame, settleCountry } from "./settle.js";
 import { cancelOrder, getBook, placeOrder } from "./market.js";
 import { loadUnits, recruit, summarize } from "./military.js";
@@ -128,7 +128,7 @@ routes.get("/api/auth/params", async (c) => {
 });
 
 routes.post("/api/auth/register", async (c) => {
-  const ip = c.req.header("cf-connecting-ip") ?? "local";
+  const ip = clientIp(c);
   const left = await rateLimit(c.env.DB, `reg:${ip}`, 10, 3600);
   if (left <= 0) return fail(c, "rate_limited", 429);
   const body = await c.req.json().catch(() => null);
@@ -161,7 +161,7 @@ routes.post("/api/auth/register", async (c) => {
 });
 
 routes.post("/api/auth/login", async (c) => {
-  const ip = c.req.header("cf-connecting-ip") ?? "local";
+  const ip = clientIp(c);
   const body = await c.req.json().catch(() => null);
   if (!body) return fail(c, "bad_json", 400);
   const parsed = loginSchema.safeParse(body);

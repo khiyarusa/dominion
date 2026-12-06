@@ -79,7 +79,7 @@ browser (untrusted)  ──TLS──▶  admin-worker  ──Hyperdrive/TLS─�
 
 | Control | Implementation |
 | --- | --- |
-| CSRF | SameSite=Lax + double-submit token (`X-CSRF` must equal the session's CSRF cookie, compared in constant time) + `Origin`/`Referer` allowlist on all mutations |
+| CSRF | SameSite=Lax + double-submit token (`X-CSRF` must equal the session's CSRF cookie, compared in constant time) + `Origin` allowlist on all mutations (`PUBLIC_ORIGINS` adds the cPanel edge; no wildcard) |
 | XSS | React escaping by default; **no `dangerouslySetInnerHTML`** except admin-authored markdown rendered by a strict sanitizer (DOMPurify-equivalent allowlist, no scripts/styles/iframes) |
 | CSP | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://media.<domain>; connect-src 'self' wss://game.<domain>; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` |
 | Headers | HSTS (2 y, preload), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` minimal, `Cross-Origin-Opener-Policy: same-origin` |
@@ -190,9 +190,20 @@ rotated, it must not be used for unattended deployment.
 | `TURNSTILE_SECRET` | Worker secret | bot protection |
 | `SENTRY_DSN` (optional) | Worker secret | error reporting |
 | `BACKUP_ENCRYPTION_KEY` | CI secret | encrypt dumps before R2 |
+| `PUBLIC_ORIGINS` | Worker var | extra CSRF origins for a reverse-proxied edge (comma list) |
+| `TRUSTED_PROXY_KEY` | Worker secret | lets a reverse proxy supply the real client IP for rate limits |
 
 Rotation: quarterly for peppers (versioned hash prefix so old sessions/hashes can migrate), on
 suspicion immediately, and on any admin departure.
+
+### Reverse proxy (cPanel edge)
+
+The optional cPanel deployment terminates TLS with Apache, serves static assets, and forwards
+only `/api/*` to the Worker. The proxy is not an open relay (constant upstream, path prefix
+check, 256 KiB body cap, 22 s timeout) and forwards only the game session cookie. The Worker
+trusts `X-DMN-Client-IP` only when `X-DMN-Proxy-Key` matches `TRUSTED_PROXY_KEY`; otherwise it
+falls back to `cf-connecting-ip`. The proxy key lives outside `public_html` at
+`~/dominion-proxy.key` (mode 600) and is never committed.
 
 ---
 

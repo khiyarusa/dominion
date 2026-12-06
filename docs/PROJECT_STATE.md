@@ -1,6 +1,6 @@
 # PROJECT STATE
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 ## Phase
 
@@ -15,17 +15,20 @@ Last updated: 2026-12-06
 - [x] Post-launch UX release — readability/typography, world-status map, admin console redesign, password login, economy tuning
 - [x] Currency release — national FX + import premium, guided tutorial, four themes, copy cleanup, 60-country simulation
 - [x] Economy simplification — FX removed, single credit, economic output/deficit, materials merge, 5 units, 6 techs, external scheduler, admin MFA/RBAC/audit
-- [ ] Public launch — owner approvals: rotate leaked credentials, change the admin password/enable MFA, decide Workers Paid/domain, sustained load test on staging
+- [x] cPanel edge — static UI on the owner's host, PHP `/api/*` proxy, trusted-proxy IPs, CSRF origin allowlist, logout cookie fix
+- [ ] Public launch — owner approvals: rotate leaked credentials, change the admin password/enable MFA, sustained load test on staging
 
 ## Live
 
 | Surface | URL |
 | --- | --- |
-| Player | https://dominion-player.z-e-u-s-r2oat3.workers.dev |
+| Player (cPanel) | https://mozmox.anony.ir |
+| Player (Cloudflare) | https://dominion-player.z-e-u-s-r2oat3.workers.dev |
 | Admin | https://dominion-admin.z-e-u-s-r2oat3.workers.dev |
 
 Cloudflare resources: D1 `dominion-db` (57904eae-5f1e-4ef9-9dcc-ad4f67944635), Workers
-`dominion-player`, `dominion-admin`. No paid plan, no domain, no R2, no Queues.
+`dominion-player`, `dominion-admin`. No paid plan, no R2, no Queues. The cPanel edge is
+Apache + PHP 7.2 with a 5-child PHP-FPM pool and a 1 GB quota; only `/api/*` reaches PHP.
 
 ## Environment facts (verified)
 
@@ -41,8 +44,13 @@ Cloudflare resources: D1 `dominion-db` (57904eae-5f1e-4ef9-9dcc-ad4f67944635), W
   git-ignored and must never be committed.
 - The one-time admin bootstrap token is outside the repository at
   `/home/amin/dominion-admin-bootstrap.txt`; delete it after setup.
+- The cPanel password was shared in chat during setup. It is kept only at
+  `/home/amin/.cache/cpanel-mozmoxan.pass` (mode 600); rotate it and delete the file.
+- The proxy key is `/home/amin/.cache/dominion-proxy-key` locally and
+  `~/dominion-proxy.key` on the server (mode 600). Rotate with
+  `wrangler secret put TRUSTED_PROXY_KEY`.
 
 ## Next action
 
-Owner completes admin setup (TOTP), then Stage 2 starts with the world cron, daily fiscal settlement
-and the full building/research catalogues.
+Owner rotates the credentials shared in chat (cPanel and admin), decides whether to keep the cPanel
+edge or move the domain to Cloudflare, and runs a sustained load test before public launch.

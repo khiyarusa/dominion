@@ -88,10 +88,12 @@ export async function createSession(c: Context<App>, userId: number): Promise<st
 }
 
 export async function destroySession(c: Context<App>): Promise<void> {
-  const token = getCookie(c, cookieName(c.req.url)) ?? getCookie(c, "dmn_sid");
+  const url = c.req.url;
+  const token = getCookie(c, cookieName(url)) ?? getCookie(c, "dmn_sid");
   if (token) await run(c.env.DB, "DELETE FROM sessions WHERE id = ?", await sessionId(token));
-  deleteCookie(c, cookieName(c.req.url), { path: "/" });
-  deleteCookie(c, "dmn_sid", { path: "/" });
+  // The __Host- prefix requires Secure even when clearing the cookie.
+  deleteCookie(c, cookieName(url), { path: "/", secure: secure(url), sameSite: "Lax" });
+  deleteCookie(c, "dmn_sid", { path: "/", secure: secure(url), sameSite: "Lax" });
 }
 
 export function assertCsrf(c: Context<App>, csrf: string): void {
@@ -100,8 +102,35 @@ export function assertCsrf(c: Context<App>, csrf: string): void {
   const origin = c.req.header("origin");
   if (origin) {
     const url = new URL(c.req.url);
-    if (url.protocol === "https:" && origin !== url.origin) throw new HTTPException(403, { message: "origin_failed" });
+    if (url.protocol === "https:" && !allowedOrigins(c).has(origin)) {
+      throw new HTTPException(403, { message: "origin_failed" });
+    }
   }
+}
+
+/** The Worker origin plus any explicitly allow-listed public origins (reverse proxy). */
+function allowedOrigins(c: Context<App>): Set<string> {
+  const allowed = new Set<string>([new URL(c.req.url).origin]);
+  for (const raw of (c.env.PUBLIC_ORIGINS ?? "").split(",")) {
+    const value = raw.trim().replace(/\/+$/, "");
+    if (value) allowed.add(value);
+  }
+  return allowed;
+}
+
+/**
+ * Client IP for rate limiting. Cloudflare sets `cf-connecting-ip` to the
+ * immediate peer, which is our cPanel proxy, so a trusted proxy may pass the
+ * real address separately. Untrusted requests cannot spoof it.
+ */
+export function clientIp(c: Context<App>): string {
+  const given = c.req.header("x-dmn-proxy-key") ?? "";
+  const secret = c.env.TRUSTED_PROXY_KEY ?? "";
+  if (secret && given && safeEqualHex(given, secret)) {
+    const real = (c.req.header("x-dmn-client-ip") ?? "").trim();
+    if (/^[0-9a-fA-F:.]{3,45}$/.test(real)) return real;
+  }
+  return c.req.header("cf-connecting-ip") ?? "local";
 }
 
 /** Fixed-window limiter backed by D1. Returns remaining tries. */

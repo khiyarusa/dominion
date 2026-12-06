@@ -5,6 +5,10 @@ export interface Env {
   SESSION_PEPPER: string;
   ENVIRONMENT: string;
   SCHEDULER_SECRET?: string;
+  /** Extra browser origins allowed to call mutating endpoints (e.g. a cPanel reverse proxy). */
+  PUBLIC_ORIGINS?: string;
+  /** Shared secret that lets a trusted reverse proxy supply the real client IP. */
+  TRUSTED_PROXY_KEY?: string;
 }
 
 export const nowIso = () => new Date().toISOString();
