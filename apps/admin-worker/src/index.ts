@@ -9,6 +9,7 @@ import {
   KDF_ITERATIONS,
   newCsrf,
   newSessionToken,
+  newTotpSecret,
   safeEqualHex,
   sessionId,
   sha256Hex,
@@ -25,7 +26,7 @@ interface Env {
   ADMIN_BOOTSTRAP_TOKEN?: string;
 }
 
-type Admin = { id: number; email: string; display_name: string; role: string; status: string; totp_secret: string };
+type Admin = { id: number; email: string; username: string | null; display_name: string; role: string; status: string; totp_secret: string; mfa_required: number; totp_pending: string | null };
 
 const app = new Hono<{ Bindings: Env }>();
 const now = () => new Date().toISOString();
@@ -59,7 +60,8 @@ async function adminSession(c: any): Promise<{ admin: Admin; csrf: string } | nu
   const id = await sessionId(token);
   const row = await one<Admin & { csrf: string; expires_at: string }>(
     c.env.DB,
-    `SELECT a.id, a.email, a.display_name, a.role, a.status, a.totp_secret, s.csrf, s.expires_at
+    `SELECT a.id, a.email, a.username, a.display_name, a.role, a.status, a.totp_secret,
+            a.mfa_required, a.totp_pending, s.csrf, s.expires_at
        FROM admin_sessions s JOIN admin_users a ON a.id = s.admin_id WHERE s.id = ?`,
     id,
   );
@@ -97,11 +99,13 @@ app.get("/api/setup/status", async (c) => {
 const setupSchema = z.object({
   token: z.string().min(16),
   email: z.string().email().max(200),
+  username: z.string().regex(/^[a-zA-Z0-9_.-]{3,24}$/).optional(),
   displayName: z.string().min(2).max(48),
   salt: z.string().regex(/^[0-9a-f]{32}$/),
   iterations: z.number().int().min(100_000).max(1_200_000),
   authKey: z.string().regex(/^[0-9a-f]{64}$/),
   totpSecret: z.string().min(16).max(64),
+  mfaRequired: z.boolean().optional(),
 });
 
 app.post("/api/setup", async (c) => {
@@ -113,11 +117,12 @@ app.post("/api/setup", async (c) => {
   if (!safeEqualHex(parsed.data.token, c.env.ADMIN_BOOTSTRAP_TOKEN)) return fail(c, "invalid_token", 403);
   const authHash = await hmacHex(c.env.AUTH_PEPPER, `${parsed.data.salt}:${parsed.data.authKey}`);
   const wrapped = await aesEncrypt(c.env.ADMIN_TOTP_KEY, parsed.data.totpSecret);
+  const username = (parsed.data.username ?? parsed.data.email.split("@")[0] ?? "admin").toLowerCase();
   await c.env.DB.prepare(
-    `INSERT INTO admin_users (email, display_name, auth_hash, salt, kdf_iterations, role, totp_secret, created_at)
-     VALUES (?, ?, ?, ?, ?, 'super_admin', ?, ?)`,
+    `INSERT INTO admin_users (email, username, display_name, auth_hash, salt, kdf_iterations, role, totp_secret, mfa_required, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'super_admin', ?, ?, ?)`,
   )
-    .bind(parsed.data.email.toLowerCase(), parsed.data.displayName, authHash, parsed.data.salt, parsed.data.iterations, wrapped, now())
+    .bind(parsed.data.email.toLowerCase(), username, parsed.data.displayName, authHash, parsed.data.salt, parsed.data.iterations, wrapped, parsed.data.mfaRequired === false ? 0 : 1, now())
     .run();
   return ok(c, { created: true }, 201);
 });
@@ -125,24 +130,29 @@ app.post("/api/setup", async (c) => {
 /* ------------------------------------------------------------------ auth */
 
 app.get("/api/auth/params", async (c) => {
-  const email = (c.req.query("email") ?? "").trim().toLowerCase();
-  const row = email
-    ? await one<{ salt: string; kdf_iterations: number }>(c.env.DB, "SELECT salt, kdf_iterations FROM admin_users WHERE email = ?", email)
+  const login = ((c.req.query("login") ?? c.req.query("email") ?? "") as string).trim().toLowerCase();
+  const row = login
+    ? await one<{ salt: string; kdf_iterations: number; mfa_required: number }>(
+        c.env.DB,
+        "SELECT salt, kdf_iterations, mfa_required FROM admin_users WHERE email = ? OR username = ?",
+        login,
+        login,
+      )
     : null;
-  const salt = row?.salt ?? (await sha256Hex(`fake-admin:${c.env.AUTH_PEPPER}:${email}`)).slice(0, 32);
-  return ok(c, { salt, iterations: row?.kdf_iterations ?? KDF_ITERATIONS });
+  const salt = row?.salt ?? (await sha256Hex(`fake-admin:${c.env.AUTH_PEPPER}:${login}`)).slice(0, 32);
+  return ok(c, { salt, iterations: row?.kdf_iterations ?? KDF_ITERATIONS, mfaRequired: row ? row.mfa_required === 1 : true });
 });
 
 app.post("/api/auth/login", async (c) => {
   const body = await c.req.json().catch(() => null);
   const schema = z.object({
-    email: z.string().email(),
+    login: z.string().min(3).max(200),
     authKey: z.string().regex(/^[0-9a-f]{64}$/),
-    totp: z.string().regex(/^\d{6}$/),
+    totp: z.string().regex(/^\d{6}$/).optional(),
   });
   const parsed = schema.safeParse(body);
   if (!parsed.success) return fail(c, "invalid_input", 400);
-  const email = parsed.data.email.toLowerCase();
+  const email = parsed.data.login.trim().toLowerCase();
   // simple fixed-window limiter
   const bucket = Math.floor(Date.now() / 900_000);
   const key = `admin-login:${email}:${bucket}`;
@@ -153,13 +163,21 @@ app.post("/api/auth/login", async (c) => {
   const rl = await one<{ count: number }>(c.env.DB, "SELECT count FROM rate_limits WHERE key = ?", key);
   if ((rl?.count ?? 0) > 10) return fail(c, "rate_limited", 429);
 
-  const admin = await one<Admin & { auth_hash: string; salt: string }>(c.env.DB, "SELECT * FROM admin_users WHERE email = ?", email);
+  const admin = await one<Admin & { auth_hash: string; salt: string }>(
+    c.env.DB,
+    "SELECT * FROM admin_users WHERE email = ? OR username = ?",
+    email,
+    email,
+  );
   if (!admin || admin.status !== "active") return fail(c, "invalid_credentials", 401);
   const expected = await hmacHex(c.env.AUTH_PEPPER, `${admin.salt}:${parsed.data.authKey}`);
   if (!safeEqualHex(expected, admin.auth_hash)) return fail(c, "invalid_credentials", 401);
-  let secret = "";
-  try { secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, admin.totp_secret); } catch { return fail(c, "totp_broken", 500); }
-  if (!(await verifyTotp(secret, parsed.data.totp))) return fail(c, "totp_invalid", 401);
+  if (admin.mfa_required === 1) {
+    if (!parsed.data.totp) return fail(c, "totp_required", 401);
+    let secret = "";
+    try { secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, admin.totp_secret); } catch { return fail(c, "totp_broken", 500); }
+    if (!(await verifyTotp(secret, parsed.data.totp))) return fail(c, "totp_invalid", 401);
+  }
 
   const token = newSessionToken();
   const sid = await sessionId(token);
@@ -170,7 +188,7 @@ app.post("/api/auth/login", async (c) => {
   await c.env.DB.prepare("UPDATE admin_users SET last_login_at = ? WHERE id = ?").bind(now(), admin.id).run();
   await audit(c.env.DB, admin.id, "auth.login", `admin:${admin.id}`, {}, "login");
   setCookie(c, adminCookie(c.req.url), token, { httpOnly: true, secure: secure(c.req.url), sameSite: "Strict", path: "/", maxAge: 43200 });
-  return ok(c, { admin: { email: admin.email, displayName: admin.display_name, role: admin.role }, csrf });
+  return ok(c, { admin: { email: admin.email, username: admin.username, displayName: admin.display_name, role: admin.role, mfaRequired: admin.mfa_required === 1 }, csrf });
 });
 
 app.post("/api/auth/logout", async (c) => {
@@ -187,7 +205,7 @@ app.post("/api/auth/logout", async (c) => {
 app.get("/api/me", async (c) => {
   const s = await adminSession(c);
   if (!s) return ok(c, { admin: null });
-  return ok(c, { admin: { email: s.admin.email, displayName: s.admin.display_name, role: s.admin.role }, csrf: s.csrf });
+  return ok(c, { admin: { email: s.admin.email, username: s.admin.username, displayName: s.admin.display_name, role: s.admin.role, mfaRequired: s.admin.mfa_required === 1 }, csrf: s.csrf });
 });
 
 /* -------------------------------------------------------------- overview */
@@ -265,20 +283,33 @@ app.get("/api/config", async (c) => {
   return ok(c, { config: rows.map((r) => ({ key: r.key, value: r.value_json, updatedAt: r.updated_at, updatedBy: r.updated_by })) });
 });
 
+const BOOL_KEYS = new Set(["world.paused", "world.pause.military", "world.pause.market", "world.pause.diplomacy"]);
+const NUM_LIMITS: Record<string, [number, number]> = {
+  "market.fee_bp": [0, 1000],
+  "economy.tax.default_bp": [500, 4500],
+};
+
 app.post("/api/config", async (c) => {
   const s = await requireAdmin(c);
   const body = await c.req.json().catch(() => null);
-  const schema = z.object({ key: z.enum(["market.fee_bp", "economy.tax.default_bp"]), value: z.number().int(), reason: z.string().min(5).max(300) });
+  const schema = z.object({ key: z.string().min(3).max(96), value: z.number().int(), reason: z.string().min(5).max(300) });
   const parsed = schema.safeParse(body);
   if (!parsed.success) return fail(c, "invalid_input", 400);
-  const limits: Record<string, [number, number]> = { "market.fee_bp": [0, 1000], "economy.tax.default_bp": [500, 4500] };
-  const [lo, hi] = limits[parsed.data.key]!;
-  if (parsed.data.value < lo || parsed.data.value > hi) return fail(c, "out_of_range", 400);
+  const stored = BOOL_KEYS.has(parsed.data.key)
+    ? (parsed.data.value === 1 ? "true" : "false")
+    : String(parsed.data.value);
+  if (!BOOL_KEYS.has(parsed.data.key)) {
+    const limits = NUM_LIMITS[parsed.data.key];
+    if (!limits) return fail(c, "unknown_key", 404);
+    const [lo, hi] = limits;
+    if (parsed.data.value < lo || parsed.data.value > hi) return fail(c, "out_of_range", 400);
+  }
   const prev = await one<{ value_json: string }>(c.env.DB, "SELECT value_json FROM config WHERE key = ?", parsed.data.key);
+  if (!prev) return fail(c, "unknown_key", 404);
   await c.env.DB.prepare("UPDATE config SET value_json = ?, updated_at = ?, updated_by = ? WHERE key = ?")
-    .bind(String(parsed.data.value), now(), s.admin.email, parsed.data.key)
+    .bind(stored, now(), s.admin.email, parsed.data.key)
     .run();
-  await audit(c.env.DB, s.admin.id, "config.update", `config:${parsed.data.key}`, { from: prev?.value_json, to: parsed.data.value }, parsed.data.reason);
+  await audit(c.env.DB, s.admin.id, "config.update", `config:${parsed.data.key}`, { from: prev.value_json, to: stored }, parsed.data.reason);
   return ok(c, { updated: true });
 });
 
@@ -416,6 +447,132 @@ app.post("/api/announce", async (c) => {
     .bind(parsed.data.title, parsed.data.body, parsed.data.audience, s.admin.id, stamp).run();
   await audit(db, s.admin.id, "world.announce", `audience:${parsed.data.audience}`, { recipients: users.length }, parsed.data.title);
   return ok(c, { recipients: users.length });
+});
+
+app.get("/api/users/:id", async (c) => {
+  await requireAdmin(c);
+  const id = Number(c.req.param("id"));
+  const user = await one<any>(c.env.DB, "SELECT id, handle, display_name, status, reputation, created_at, last_seen_at FROM users WHERE id = ?", id);
+  if (!user) return fail(c, "not_found", 404);
+  const country = await one<any>(c.env.DB, "SELECT id, name_fa, iso2, gdp, code FROM countries WHERE owner_id = ?", id);
+  const state = country ? await one<any>(c.env.DB, "SELECT treasury, stability_bp, satisfaction_bp, war_exhaustion_bp FROM country_state WHERE country_id = ?", country.id) : null;
+  const sessions = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", id);
+  const ledger = await one<{ credit: number; debit: number }>(
+    c.env.DB,
+    "SELECT COALESCE(SUM(CASE direction WHEN 'credit' THEN amount ELSE 0 END),0) AS credit, COALESCE(SUM(CASE direction WHEN 'debit' THEN amount ELSE 0 END),0) AS debit FROM financial_ledger WHERE country_id = ?",
+    country?.id ?? 0,
+  );
+  const reports = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM player_reports WHERE target_user_id = ?", id);
+  return ok(c, {
+    user,
+    country,
+    state,
+    sessions: sessions?.n ?? 0,
+    ledger: ledger ?? { credit: 0, debit: 0 },
+    reports: reports?.n ?? 0,
+  });
+});
+
+app.post("/api/users/:id/sessions/revoke", async (c) => {
+  const s = await requireAdmin(c);
+  const id = Number(c.req.param("id"));
+  await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+  await audit(c.env.DB, s.admin.id, "user.sessions_revoke", `user:${id}`, {}, "revoke sessions");
+  return ok(c, { revoked: true });
+});
+
+app.get("/api/countries/:id", async (c) => {
+  await requireAdmin(c);
+  const id = Number(c.req.param("id"));
+  const country = await one<any>(c.env.DB, "SELECT c.*, u.handle AS owner FROM countries c LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = ?", id);
+  if (!country) return fail(c, "not_found", 404);
+  const state = await one<any>(c.env.DB, "SELECT * FROM country_state WHERE country_id = ?", id).catch(() => null);
+  const regions = await all<any>(c.env.DB, "SELECT name_fa, kind, control_bp, occupier_country_id FROM country_regions WHERE country_id = ? ORDER BY id", id);
+  const units = await one<{ qty: number; readiness: number }>(c.env.DB, "SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(AVG(readiness_bp),0) AS readiness FROM military_units WHERE country_id = ?", id);
+  const buildings = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM buildings WHERE country_id = ? AND level > 0", id);
+  return ok(c, { country, state: state ?? null, regions, army: units ?? { qty: 0, readiness: 0 }, buildings: buildings?.n ?? 0 });
+});
+
+app.get("/api/operations", async (c) => {
+  await requireAdmin(c);
+  const rows = await all<any>(
+    c.env.DB,
+    `SELECT o.id, o.status, o.stance, o.ticks, o.control_bp, o.control_start_bp, o.next_tick_at, o.started_at,
+            a.name_fa AS attacker, d.name_fa AS defender, r.name_fa AS region
+       FROM operations o JOIN countries a ON a.id = o.attacker_country_id JOIN countries d ON d.id = o.defender_country_id
+       JOIN country_regions r ON r.id = o.region_id
+      ORDER BY o.id DESC LIMIT 60`,
+  );
+  return ok(c, { operations: rows });
+});
+
+app.get("/api/security", async (c) => {
+  const s = await requireAdmin(c);
+  const admins = await all<any>(c.env.DB, "SELECT id, email, username, display_name, role, status, mfa_required, last_login_at, created_at FROM admin_users ORDER BY id");
+  const sessions = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM admin_sessions WHERE expires_at > ?", now());
+  return ok(c, { admins, sessions: sessions?.n ?? 0, me: s.admin.id });
+});
+
+app.post("/api/auth/password", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    currentKey: z.string().regex(/^[0-9a-f]{64}$/),
+    salt: z.string().regex(/^[0-9a-f]{32}$/),
+    iterations: z.number().int().min(100_000).max(1_200_000),
+    authKey: z.string().regex(/^[0-9a-f]{64}$/),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return fail(c, "invalid_input", 400);
+  const row = await one<{ auth_hash: string; salt: string }>(c.env.DB, "SELECT auth_hash, salt FROM admin_users WHERE id = ?", s.admin.id);
+  if (!row) return fail(c, "not_found", 404);
+  const currentHash = await hmacHex(c.env.AUTH_PEPPER, `${row.salt}:${parsed.data.currentKey}`);
+  if (!safeEqualHex(currentHash, row.auth_hash)) return fail(c, "invalid_credentials", 401);
+  const nextHash = await hmacHex(c.env.AUTH_PEPPER, `${parsed.data.salt}:${parsed.data.authKey}`);
+  await c.env.DB.prepare("UPDATE admin_users SET auth_hash = ?, salt = ?, kdf_iterations = ? WHERE id = ?")
+    .bind(nextHash, parsed.data.salt, parsed.data.iterations, s.admin.id)
+    .run();
+  await audit(c.env.DB, s.admin.id, "auth.password_change", `admin:${s.admin.id}`, {}, "password change");
+  return ok(c, { changed: true });
+});
+
+app.post("/api/auth/mfa/init", async (c) => {
+  const s = await requireAdmin(c);
+  const secret = newTotpSecret();
+  await c.env.DB.prepare("UPDATE admin_users SET totp_pending = ? WHERE id = ?")
+    .bind(await aesEncrypt(c.env.ADMIN_TOTP_KEY, secret), s.admin.id)
+    .run();
+  const uri = `otpauth://totp/DOMINION:${encodeURIComponent(s.admin.email)}?secret=${secret}&issuer=DOMINION&algorithm=SHA1&digits=6&period=30`;
+  await audit(c.env.DB, s.admin.id, "auth.mfa_init", `admin:${s.admin.id}`, {}, "mfa init");
+  return ok(c, { secret, uri });
+});
+
+app.post("/api/auth/mfa/confirm", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const code = String(body?.code ?? "");
+  const row = await one<{ totp_pending: string | null }>(c.env.DB, "SELECT totp_pending FROM admin_users WHERE id = ?", s.admin.id);
+  if (!row?.totp_pending) return fail(c, "mfa_not_started", 409);
+  const secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, row.totp_pending);
+  if (!(await verifyTotp(secret, code))) return fail(c, "totp_invalid", 401);
+  await c.env.DB.prepare("UPDATE admin_users SET totp_secret = totp_pending, totp_pending = NULL, mfa_required = 1 WHERE id = ?")
+    .bind(s.admin.id)
+    .run();
+  await audit(c.env.DB, s.admin.id, "auth.mfa_enable", `admin:${s.admin.id}`, {}, "mfa enable");
+  return ok(c, { enabled: true });
+});
+
+app.post("/api/auth/mfa/disable", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const code = String(body?.code ?? "");
+  const row = await one<{ totp_secret: string }>(c.env.DB, "SELECT totp_secret FROM admin_users WHERE id = ?", s.admin.id);
+  if (!row) return fail(c, "not_found", 404);
+  const secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, row.totp_secret);
+  if (!(await verifyTotp(secret, code))) return fail(c, "totp_invalid", 401);
+  await c.env.DB.prepare("UPDATE admin_users SET mfa_required = 0 WHERE id = ?").bind(s.admin.id).run();
+  await audit(c.env.DB, s.admin.id, "auth.mfa_disable", `admin:${s.admin.id}`, {}, "mfa disable");
+  return ok(c, { enabled: false });
 });
 
 app.get("/api/reports", async (c) => {

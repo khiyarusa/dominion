@@ -137,28 +137,29 @@ export function Military({ notify, go }: { notify: (m: string, t?: "ok" | "err")
         <section className="stack">
           {data.units.map((u) => (
             <div className="card" key={u.key}>
-              <div className="between" style={{ alignItems: "flex-start" }}>
-                <div style={{ flex: 1 }}>
+              <div className="between" style={{ alignItems: "flex-start", gap: 12 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="between">
-                    <div className="card-title" style={{ color: "var(--ink)", fontSize: 14 }}>{u.fa}</div>
+                    <b style={{ fontSize: 14 }}>{u.fa}</b>
                     <span className="pill">{u.branchFa}</span>
                   </div>
-                  <div className="row-sub" style={{ marginTop: 2 }}>{u.descFa}</div>
+                  <div className="hint" style={{ marginTop: 2 }}>{u.descFa}</div>
+                  <div className="hint" style={{ marginTop: 3 }}>نگهداری {money(u.upkeep)} در روز</div>
                 </div>
-                <div style={{ textAlign: "center", minWidth: 54 }}>
-                  <div className="eyebrow">تعداد</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{fnum(u.quantity)}</div>
+                <div style={{ textAlign: "center", minWidth: 50 }}>
+                  <div className="eyebrow">یگان</div>
+                  <div style={{ fontSize: 22, fontWeight: 750, lineHeight: 1.2 }}>{fnum(u.quantity)}</div>
                 </div>
               </div>
-              <div className="meter-row" style={{ marginTop: 8 }}><span>آمادگی</span><span>{pct(u.readinessBp, 1)}</span></div>
-              <Meter value={u.readinessBp / 100} tone={u.readinessBp < 4000 ? "bad" : u.readinessBp < 6500 ? "warn" : "good"} />
-              <div className="between" style={{ marginTop: 8, fontSize: 11 }}>
-                <span className="muted">هزینه نگهداری روزانه {money(u.upkeep)}</span>
-                <span className="muted">۱۰ یگان</span>
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 10, marginTop: 10 }}>
+                <div style={{ flex: 1 }}>
+                  <div className="meter-row"><span>آمادگی</span><span>{pct(u.readinessBp, 1)}</span></div>
+                  <Meter value={u.readinessBp / 100} tone={u.readinessBp < 4000 ? "bad" : u.readinessBp < 6500 ? "warn" : "good"} />
+                </div>
+                <button className="btn sm primary" style={{ flex: "none" }} disabled={busy === u.key} onClick={() => recruit(u.key)}>
+                  {busy === u.key ? "…" : `+۱۰ · ${money(costOf(u.key)?.money ?? 0)}`}
+                </button>
               </div>
-              <button className="btn primary block" style={{ marginTop: 8 }} disabled={busy === u.key} onClick={() => recruit(u.key)}>
-                {busy === u.key ? "…" : `استخدام ۱۰ یگان · ${money(costOf(u.key)?.money ?? 0)}`}
-              </button>
             </div>
           ))}
         </section>

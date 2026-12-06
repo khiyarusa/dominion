@@ -4,7 +4,7 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 
 - **Player:** https://dominion-player.z-e-u-s-r2oat3.workers.dev
 - **Admin (independent):** https://dominion-admin.z-e-u-s-r2oat3.workers.dev
-- **Status:** Stages 1–5 complete on Cloudflare Free Tier (D1 + Workers, $0/month). Economy, construction, research, market, military, territory, war, diplomacy, alliances, chat, profiles, notifications, full admin (analytics, announcements, moderation, world control, integrity checks), 14 unit tests, CI, D1 backup and a verified restore drill.
+- **Status:** Live on Cloudflare Free Tier ($0/month). Economy, construction, research, market, military, territory, war, diplomacy, alliances, chat, profiles, notifications, world-status map, and a redesigned admin console (analytics, announcements, moderation, world control, integrity checks, password/TOTP security). 14 unit tests, CI, D1 backup and a verified restore drill.
 - **Owner directive applied:** fully free, Cloudflare-only, portable to MySQL/VPS later.
 
 ## Documents
@@ -15,6 +15,7 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 | [STAGE_3_REPORT.md](docs/STAGE_3_REPORT.md) | Military, territory, war, diplomacy, alliances, notifications |
 | [STAGE_4_REPORT.md](docs/STAGE_4_REPORT.md) | Social chat, profiles, onboarding, analytics, moderation, CI, backup |
 | [STAGE_5_REPORT.md](docs/STAGE_5_REPORT.md) | Security/concurrency probes, integrity reconciliation, load numbers, restore drill, acceptance matrix |
+| [RELEASE_2026-12-06.md](docs/RELEASE_2026-12-06.md) | Readability overhaul, world map, admin console redesign, admin login |
 | [BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | D1 export and restore drill |
 | [FREE_TIER_ARCHITECTURE.md](docs/FREE_TIER_ARCHITECTURE.md) | D1/client-KDF/workers.dev deviations and the MySQL/VPS migration path |
 | [PROJECT_STATE.md](docs/PROJECT_STATE.md) | Living checklist |

@@ -377,8 +377,9 @@ routes.get("/api/dashboard", async (c) => {
   if (flows.foodNet < 0) alerts.push({ severity: "critical", fa: "کمبود غذا", hint: "رضایت ملی در حال کاهش است." });
   if (ctx.state.treasury < 0) alerts.push({ severity: "critical", fa: "کسری خزانه", hint: "پایداری سیاسی آسیب می‌بیند." });
   if (ctx.state.stability_bp < 3000) alerts.push({ severity: "warning", fa: "پایداری شکننده", hint: "مالیات یا تأمین غذا را بازبینی کنید." });
-  if (orders.length === 0 && !research) alerts.push({ severity: "info", fa: "ظرفیت بیکار", hint: "یک پروژه ساخت یا پژوهش آغاز کنید." });
-  if (alerts.length === 0) alerts.push({ severity: "info", fa: "همه‌چیز پایدار است", hint: "برای رشد، سرمایه‌گذاری صنعتی را افزایش دهید." });
+  if (alerts.length === 0 && orders.length === 0 && !research) {
+    alerts.push({ severity: "info", fa: "ظرفیت بیکار", hint: "یک پروژه ساخت یا پژوهش آغاز کنید." });
+  }
 
   return ok(c, {
     country: {
@@ -800,6 +801,38 @@ routes.post("/api/dev/force-tick", async (c) => {
   await run(c.env.DB, "UPDATE operations SET next_tick_at = ? WHERE status = 'active'", iso(Date.now() - 1000));
   const n = await tickDueOperations(c.env.DB, 50);
   return ok(c, { ticks: n });
+});
+
+routes.get("/api/world-map", async (c) => {
+  const countries = await all<any>(
+    c.env.DB,
+    `SELECT c.id, c.code, c.iso2, c.name_fa, c.status, u.handle AS owner,
+            (SELECT COUNT(*) FROM country_regions r WHERE r.country_id = c.id AND r.occupier_country_id IS NOT NULL) AS occupied,
+            (SELECT COUNT(*) FROM country_regions r WHERE r.country_id = c.id AND r.kind = 'capital' AND r.occupier_country_id IS NOT NULL) AS capital_occupied
+       FROM countries c LEFT JOIN users u ON u.id = c.owner_id`,
+  );
+  const wars = await all<any>(
+    c.env.DB,
+    `SELECT w.id, w.started_at, a.code AS a_code, a.name_fa AS a_name, b.code AS b_code, b.name_fa AS b_name
+       FROM wars w JOIN countries a ON a.id = w.attacker_country_id JOIN countries b ON b.id = w.defender_country_id
+      WHERE w.status = 'active'`,
+  );
+  const atWar = new Set<string>();
+  for (const w of wars) { atWar.add(w.a_code); atWar.add(w.b_code); }
+  return ok(c, {
+    countries: countries.map((x) => ({
+      id: x.id, code: x.code, iso2: x.iso2, nameFa: x.name_fa, owner: x.owner,
+      occupied: x.occupied, capitalOccupied: x.capital_occupied > 0,
+      atWar: atWar.has(x.code), owned: Boolean(x.owner),
+    })),
+    wars,
+    stats: {
+      owned: countries.filter((x) => x.owner).length,
+      atWar: atWar.size,
+      occupiedRegions: countries.reduce((n, x) => n + Number(x.occupied), 0),
+      wars: wars.length,
+    },
+  });
 });
 
 routes.get("/api/health", (c) => ok(c, { status: "ok", at: now() }));

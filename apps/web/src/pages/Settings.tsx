@@ -41,8 +41,7 @@ export function Settings({ me, onLogout, notify }: { me: Me; onLogout: () => voi
       <section className="card">
         <div className="card-head"><div className="card-title">امنیت</div><IconShield style={{ width: 18, height: 18, color: "var(--muted)" }} /></div>
         <p className="row-sub">
-          گذرواژه شما هرگز به سرور ارسال نمی‌شود. نشست شما با کوکی امن، HttpOnly و SameSite محافظت می‌شود. برای خروج از همه
-          دستگاه‌ها، از دکمه زیر استفاده کنید.
+          نشست شما با کوکی امن و HttpOnly نگه‌داری می‌شود. با خروج، نشست فعلی بسته می‌شود.
         </p>
         {!confirm ? (
           <button className="btn danger block" style={{ marginTop: 10 }} onClick={() => setConfirm(true)}><IconLogout /> خروج از حساب</button>

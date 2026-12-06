@@ -12,7 +12,8 @@ Last updated: 2026-12-06
 - [x] Stage 3 — military, territory, phased war, diplomacy, alliances, notifications, admin world control
 - [x] Stage 4 — chat (global/alliance/DM), profiles, onboarding, analytics, announcements, moderation, CI, backup
 - [x] Stage 5 — security/concurrency probes (9/9), ledger reconciliation (0 variance), backup + restore drill, production burst test, CI
-- [ ] Public launch — owner approvals: rotate leaked credentials, complete admin TOTP setup, decide Workers Paid/domain, sustained load test on staging
+- [x] Post-launch UX release — readability/typography, world-status map, admin console redesign, password login, economy tuning
+- [ ] Public launch — owner approvals: rotate leaked credentials, change the admin password/enable MFA, decide Workers Paid/domain, sustained load test on staging
 
 ## Live
 

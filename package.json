@@ -13,6 +13,9 @@
     "deploy:admin": "pnpm --filter @dominion/admin-web build && pnpm --filter @dominion/admin-worker deploy"
   },
   "devDependencies": {
-    "playwright-core": "^1.65.2"
+    "d3-geo": "^3.1.2",
+    "playwright-core": "^1.65.2",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
   }
 }

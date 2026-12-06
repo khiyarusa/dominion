@@ -172,8 +172,8 @@ export interface EconomyInput {
 }
 
 export const ECON = {
-  foodPerPersonDay: 0.00065,
-  energyBaseFactor: 0.95,
+  foodPerPersonDay: 0.00045,
+  energyBaseFactor: 0.9,
   oilDemandFactor: 0.62,
   civilPct: 0.03,
   infraPct: 0.018,

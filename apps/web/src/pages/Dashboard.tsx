@@ -4,7 +4,7 @@ import type { DashboardData } from "../types";
 import { Countdown, Flag, Meter } from "../ui";
 import { fcompact, fnum, money, pct, since, units } from "../format";
 import { BUILDINGS, TECHS } from "@dominion/core";
-import { IconArrowDown, IconArrowUp, IconBolt, IconChevron, IconFactory, IconFlask, IconMarket } from "../icons";
+import { IconArrowDown, IconArrowUp, IconFactory, IconFlask, IconMarket } from "../icons";
 
 export function Dashboard({ go }: { go: (r: string) => void }) {
   const [data, setData] = useState<DashboardData | null>(null);
@@ -79,12 +79,12 @@ export function Dashboard({ go }: { go: (r: string) => void }) {
           <Flag iso2={country.iso2} name={country.nameFa} lg />
         </div>
 
-        <div className="kpi-grid" style={{ marginTop: 14 }}>
-          <div className="kpi"><div className="k">درآمد روزانه</div><div className="v pos">{fcompact(flows.revenue / 100)}</div></div>
-          <div className="kpi"><div className="k">هزینه روزانه</div><div className="v crit">{fcompact(flows.costs / 100)}</div></div>
-          <div className="kpi"><div className="k">تولید ناخالص</div><div className="v">{fcompact(country.gdp)}</div></div>
+        <div className="hero-stats">
+          <div><span>درآمد روزانه</span><b className="pos">{fcompact(flows.revenue / 100)}</b></div>
+          <div><span>هزینه روزانه</span><b className="crit">{fcompact(flows.costs / 100)}</b></div>
+          <div><span>تولید ناخالص</span><b>{fcompact(country.gdp)}</b></div>
         </div>
-        <div className="hint" style={{ marginTop: 6 }}>همه ارقام مالی به IRU</div>
+        <div className="hint" style={{ marginTop: 6 }}>واحد پول: IRU</div>
 
         <div className="two" style={{ marginTop: 12 }}>
           <div>
@@ -99,7 +99,7 @@ export function Dashboard({ go }: { go: (r: string) => void }) {
       </section>
 
       {/* alerts / digest */}
-      <section className="stack">
+      {alerts.length > 0 && <section className="stack">
         {alerts.slice(0, 3).map((a, i) => (
           <div key={i} className={`alert ${a.severity}`}>
             <div className="ai" />
@@ -107,17 +107,16 @@ export function Dashboard({ go }: { go: (r: string) => void }) {
               <div className="alert-title">{a.fa}</div>
               <div className="alert-hint">{a.hint}</div>
             </div>
-            <IconChevron style={{ width: 16, height: 16, color: "var(--muted)", alignSelf: "center" }} />
           </div>
         ))}
-      </section>
+      </section>}
 
       {data.onboarding && !(data.onboarding.built && data.onboarding.army && data.onboarding.traded && data.onboarding.researched) && (
         <section className="card">
           <div className="card-head">
             <div className="card-title">قدم‌های اول فرماندهی</div>
             <span className="pill brass">
-              {fnum([data.onboarding.built, data.onboarding.army, data.onboarding.traded, data.onboarding.researched].filter(Boolean).length)} / ۴
+              {fnum([data.onboarding.built, data.onboarding.army, data.onboarding.traded, data.onboarding.researched].filter(Boolean).length)} از ۴
             </span>
           </div>
           {[

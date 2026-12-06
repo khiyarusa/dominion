@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorFa } from "../api";
 import { Flag, Sheet } from "../ui";
 import { ChatPanel } from "../ChatPanel";
+import { WorldMap } from "../WorldMap";
 import { fa, fcompact, fnum, money, since } from "../format";
 import { newsText } from "./Dashboard";
 
@@ -11,7 +12,7 @@ interface RankRow { id: number; name_fa: string; iso2: string; gdp: number; trea
 const CATS: Record<string, string> = { world: "جهان", construction: "ساخت", research: "پژوهش", market: "بازار", military: "نظامی", diplomacy: "دیپلماسی" };
 
 export function World({ notify, me }: { notify: (m: string, t?: "ok" | "err") => void; me: string }) {
-  const [tab, setTab] = useState<"news" | "ranks" | "chat">("news");
+  const [tab, setTab] = useState<"map" | "news" | "ranks" | "chat">("map");
   const [news, setNews] = useState<NewsItem[] | null>(null);
   const [ranks, setRanks] = useState<RankRow[] | null>(null);
   const [profile, setProfile] = useState<any | null>(null);
@@ -34,16 +35,18 @@ export function World({ notify, me }: { notify: (m: string, t?: "ok" | "err") =>
         <div>
           <div className="eyebrow">THE WORLD</div>
           <h1 className="h1">جهان</h1>
-          <div className="sub">هر خبر از یک رویداد واقعی ثبت‌شده در موتور بازی می‌آید.</div>
+          <div className="sub">جنگ‌ها، اشغال‌ها و تغییر قدرت‌ها؛ مستقیم از وضعیت جهان.</div>
         </div>
       </div>
 
       <div className="tabs">
+        <button className={`tab ${tab === "map" ? "on" : ""}`} onClick={() => setTab("map")}>نقشه</button>
         <button className={`tab ${tab === "news" ? "on" : ""}`} onClick={() => setTab("news")}>اخبار</button>
         <button className={`tab ${tab === "ranks" ? "on" : ""}`} onClick={() => setTab("ranks")}>رنکینگ</button>
         <button className={`tab ${tab === "chat" ? "on" : ""}`} onClick={() => setTab("chat")}>گفتگو</button>
       </div>
 
+      {tab === "map" && <WorldMap notify={notify} />}
       {tab === "chat" && <ChatPanel me={me} notify={notify} />}
 
       {tab === "news" && (
