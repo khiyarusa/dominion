@@ -22,15 +22,14 @@ export function WorldMap({ notify }: { notify: (m: string, t?: "ok" | "err") => 
   const [profile, setProfile] = useState<any | null>(null);
   const [open, setOpen] = useState(false);
 
-  async function load() {
-    try {
-      const r = await fetch("/world-map.json");
-      setMap(await r.json());
-    } catch { /* keep old */ }
+  async function loadStatus() {
     try { setData(await api<MapData>("/world-map")); }
     catch (e) { notify(errorFa(e), "err"); }
   }
-  useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    fetch("/world-map.json").then((r) => r.json()).then(setMap).catch(() => undefined);
+  }, []);
+  useEffect(() => { loadStatus(); const t = setInterval(loadStatus, 60_000); return () => clearInterval(t); }, []);
 
   const byCode = useMemo(() => new Map((data?.countries ?? []).map((c) => [c.code, c])), [data]);
 
@@ -57,7 +56,7 @@ export function WorldMap({ notify }: { notify: (m: string, t?: "ok" | "err") => 
             <div className="eyebrow">WORLD STATUS</div>
             <div className="card-title" style={{ color: "var(--ink)", fontSize: 15 }}>وضعیت زنده جهان</div>
           </div>
-          <button className="icon-btn" onClick={load} aria-label="به‌روزرسانی">⟳</button>
+          <button className="icon-btn" onClick={loadStatus} aria-label="به‌روزرسانی">⟳</button>
         </div>
 
         {!map || !data ? (

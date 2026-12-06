@@ -11,3 +11,6 @@
 
 /flags/*
   Cache-Control: public, max-age=604800
+
+/world-map.json
+  Cache-Control: public, max-age=604800
