@@ -43,6 +43,7 @@ export interface DashboardData {
   world: { owned: number; total: number; rank: number | null };
   techs: string[];
   buildings: { key: string; level: number }[];
+  onboarding?: { built: boolean; army: boolean; traded: boolean; researched: boolean };
 }
 
 export interface BookData {

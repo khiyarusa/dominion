@@ -73,7 +73,7 @@ export function App() {
     route === "market" ? <Market notify={notify} /> :
     route === "military" ? <Military notify={notify} go={go} /> :
     route === "diplomacy" ? <Diplomacy notify={notify} /> :
-    route === "world" ? <World notify={notify} /> :
+    route === "world" ? <World notify={notify} me={current.user?.handle ?? ""} /> :
     route === "settings" ? <Settings me={current} onLogout={() => { setMe({ user: null }); go("dashboard"); }} notify={notify} /> :
     <Dashboard go={go} />;
 

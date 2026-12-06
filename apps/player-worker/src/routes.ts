@@ -34,6 +34,7 @@ import { getRegions, launchOperation, setDecision, tickDueOperations } from "./w
 import { createAlliance, createOffer, joinAlliance, leaveAlliance, listAlliances, listDiplomacy, respondOffer } from "./diplomacy.js";
 import { notifyCountry, unreadCount } from "./notify.js";
 import { isPaused } from "./pause.js";
+import { deleteMessage, listMessages, postMessage, reportMessage, resolveChannel } from "./chat.js";
 
 export const routes = new Hono<App>();
 
@@ -348,6 +349,15 @@ routes.get("/api/dashboard", async (c) => {
     "SELECT COUNT(*) + 1 AS n FROM countries WHERE status = 'owned' AND gdp > ?",
     country.gdp,
   );
+  const built = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM buildings WHERE country_id = ? AND level > 0", country.id);
+  const army = await one<{ n: number }>(c.env.DB, "SELECT COALESCE(SUM(quantity),0) AS n FROM military_units WHERE country_id = ?", country.id);
+  const traded = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM market_orders WHERE country_id = ?", country.id);
+  const onboarding = {
+    built: (built?.n ?? 0) > 0,
+    army: (army?.n ?? 0) > 0,
+    traded: (traded?.n ?? 0) > 0,
+    researched: ctx.techs.length > 0,
+  };
 
   const alerts: { severity: "critical" | "warning" | "info"; fa: string; hint: string }[] = [];
   if (flows.energyNet < 0) alerts.push({ severity: "critical", fa: "کمبود انرژی", hint: "صنعت با ظرفیت کاهش‌یافته کار می‌کند. نیروگاه بسازید." });
@@ -374,6 +384,7 @@ routes.get("/api/dashboard", async (c) => {
     alerts,
     news: events.map((e) => ({ id: e.id, category: e.category, template: e.template_key, payload: JSON.parse(e.payload_json), at: e.created_at })),
     world: { owned: owned?.n ?? 0, total: 196, rank: rank?.n ?? null },
+    onboarding,
     modifiers: {
       energy: flows.energyProd,
       ...Object.fromEntries(TECHS.filter((t) => ctx.techs.includes(t.key)).map((t) => [t.key, true])),
@@ -610,6 +621,154 @@ routes.get("/api/rankings", async (c) => {
       WHERE c.status = 'owned' ORDER BY c.gdp DESC LIMIT 50`,
   );
   return ok(c, { rankings: rows });
+});
+
+/* ----------------------------------------------------------------- chat */
+
+routes.get("/api/chat", async (c) => {
+  const { user } = await requireUser(c);
+  const country = await ownedCountry(c.env.DB, user.id);
+  const channel = c.req.query("channel") ?? "global";
+  try {
+    const ch = await resolveChannel(c.env.DB, user, country ? { id: country.id, name_fa: country.name_fa, iso2: country.iso2 } : null, channel);
+    const messages = await listMessages(c.env.DB, ch.conversationId);
+    const alliance = country
+      ? await one<{ name: string }>(c.env.DB, "SELECT a.name FROM alliance_members m JOIN alliances a ON a.id = m.alliance_id WHERE m.country_id = ?", country.id)
+      : null;
+    const dmTargets = await all<{ id: number; name_fa: string; iso2: string }>(
+      c.env.DB,
+      "SELECT id, name_fa, iso2 FROM countries WHERE status = 'owned' AND id != ? AND owner_id IS NOT NULL ORDER BY name_fa",
+      country?.id ?? 0,
+    );
+    return ok(c, {
+      channel: ch.kind,
+      title: ch.title,
+      messages,
+      channels: {
+        global: true,
+        alliance: Boolean(alliance),
+        allianceName: alliance?.name ?? null,
+        dmTargets,
+      },
+    });
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "chat_failed", 500);
+  }
+});
+
+routes.post("/api/chat", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const left = await rateLimit(c.env.DB, `chat:${user.id}`, 1, 6);
+  if (left <= 0) return fail(c, "slow_down", 429);
+  const body = await c.req.json().catch(() => null);
+  const channel = String(body?.channel ?? "global");
+  const text = String(body?.body ?? "");
+  const country = await ownedCountry(c.env.DB, user.id);
+  try {
+    const ch = await resolveChannel(c.env.DB, user, country ? { id: country.id, name_fa: country.name_fa, iso2: country.iso2 } : null, channel);
+    const id = await postMessage(c.env.DB, ch.conversationId, user.id, text);
+    return ok(c, { id }, 201);
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "chat_failed", 500);
+  }
+});
+
+routes.post("/api/chat/:id/delete", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  try {
+    await deleteMessage(c.env.DB, Number(c.req.param("id")), user.id, false);
+    return ok(c, { deleted: true });
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "delete_failed", 500);
+  }
+});
+
+routes.post("/api/chat/:id/report", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const body = await c.req.json().catch(() => null);
+  try {
+    await reportMessage(c.env.DB, user.id, Number(c.req.param("id")), String(body?.reason ?? "abuse").slice(0, 300));
+    return ok(c, { reported: true });
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "report_failed", 500);
+  }
+});
+
+/* ------------------------------------------------------------- profiles */
+
+routes.get("/api/profile/country/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const row = await one<CountryRow & { owner_handle: string | null; owner_since: string | null }>(
+    c.env.DB,
+    `SELECT c.*, u.handle AS owner_handle, u.created_at AS owner_since
+       FROM countries c LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = ?`,
+    id,
+  );
+  if (!row) return fail(c, "not_found", 404);
+  const state = await one<StateRow>(c.env.DB, "SELECT * FROM country_state WHERE country_id = ?", id);
+  const regions = await getRegions(c.env.DB, id);
+  const units = await loadUnits(c.env.DB, id);
+  const army = summarize(units, row.gdp);
+  const alliance = await one<{ name: string; tag: string }>(
+    c.env.DB,
+    "SELECT a.name, a.tag FROM alliance_members m JOIN alliances a ON a.id = m.alliance_id WHERE m.country_id = ?",
+    id,
+  );
+  const treaties = await one<{ n: number }>(
+    c.env.DB,
+    "SELECT COUNT(*) AS n FROM treaties WHERE status = 'active' AND (a_country_id = ? OR b_country_id = ?)",
+    id,
+    id,
+  );
+  const rank = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) + 1 AS n FROM countries WHERE status = 'owned' AND gdp > ?", row.gdp);
+  const events = await all<{ template_key: string; payload_json: string; created_at: string }>(
+    c.env.DB,
+    "SELECT template_key, payload_json, created_at FROM game_events WHERE (actor_country_id = ? OR target_country_id = ?) AND visibility = 'public' ORDER BY id DESC LIMIT 8",
+    id,
+    id,
+  );
+  const band = army.totalUnits === 0 ? "بی‌ارتش" : army.totalUnits < 40 ? "کوچک" : army.totalUnits < 120 ? "متوسط" : army.totalUnits < 300 ? "قوی" : "بزرگ";
+  return ok(c, {
+    country: { id: row.id, nameFa: row.name_fa, nameEn: row.name_en, iso2: row.iso2, continent: row.continent, population: row.population, gdp: row.gdp, status: row.status },
+    owner: row.owner_handle,
+    state: state ? { stabilityBp: state.stability_bp, satisfactionBp: state.satisfaction_bp, warExhaustionBp: state.war_exhaustion_bp ?? 0 } : null,
+    regions: regions.map((r) => ({ name: r.name_fa, kind: r.kind, controlBp: r.control_bp, occupied: Boolean(r.occupier_country_id) })),
+    army: { band, readinessBp: army.readinessBp, units: army.totalUnits },
+    alliance,
+    treaties: treaties?.n ?? 0,
+    rank: rank?.n ?? null,
+    events: events.map((e) => ({ template: e.template_key, payload: JSON.parse(e.payload_json), at: e.created_at })),
+    intelNote: "اعداد دقیق خزانه و ترکیب ارتش سایر کشورها عمومی نیست؛ فقط برآورد نمایش داده می‌شود.",
+  });
+});
+
+routes.get("/api/profile/player/:handle", async (c) => {
+  const user = await one<{ id: number; handle: string; display_name: string; reputation: number; created_at: string; status: string }>(
+    c.env.DB,
+    "SELECT id, handle, display_name, reputation, created_at, status FROM users WHERE handle = ?",
+    c.req.param("handle"),
+  );
+  if (!user) return fail(c, "not_found", 404);
+  const country = await one<CountryRow>(c.env.DB, "SELECT * FROM countries WHERE owner_id = ?", user.id);
+  const rank = country
+    ? await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) + 1 AS n FROM countries WHERE status = 'owned' AND gdp > ?", country.gdp)
+    : null;
+  const messages = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND deleted_at IS NULL", user.id);
+  return ok(c, {
+    player: { handle: user.handle, displayName: user.display_name, reputation: user.reputation, joinedAt: user.created_at, status: user.status === "active" ? "active" : "restricted", messages: messages?.n ?? 0 },
+    country: country ? { id: country.id, nameFa: country.name_fa, iso2: country.iso2, gdp: country.gdp } : null,
+    rank: rank?.n ?? null,
+  });
 });
 
 routes.post("/api/dev/force-tick", async (c) => {

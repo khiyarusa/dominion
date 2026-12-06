@@ -112,6 +112,31 @@ export function Dashboard({ go }: { go: (r: string) => void }) {
         ))}
       </section>
 
+      {data.onboarding && !(data.onboarding.built && data.onboarding.army && data.onboarding.traded && data.onboarding.researched) && (
+        <section className="card">
+          <div className="card-head">
+            <div className="card-title">قدم‌های اول فرماندهی</div>
+            <span className="pill brass">
+              {fnum([data.onboarding.built, data.onboarding.army, data.onboarding.traded, data.onboarding.researched].filter(Boolean).length)} / ۴
+            </span>
+          </div>
+          {[
+            { done: data.onboarding.built, fa: "اولین تأسیسات را بساز", hint: "اقتصاد ← ساخت", action: () => go("economy") },
+            { done: data.onboarding.army, fa: "اولین یگان را استخدام کن", hint: "ارتش ← نیروها", action: () => go("military") },
+            { done: data.onboarding.traded, fa: "اولین سفارش بازار را ثبت کن", hint: "بازار", action: () => go("market") },
+            { done: data.onboarding.researched, fa: "اولین پژوهش را آغاز کن", hint: "اقتصاد ← پژوهش", action: () => go("economy") },
+          ].map((s) => (
+            <button key={s.fa} className="row" style={{ width: "100%", textAlign: "start", opacity: s.done ? 0.55 : 1 }} onClick={() => !s.done && s.action()}>
+              <span style={{ width: 22, color: s.done ? "var(--teal)" : "var(--muted)", fontWeight: 700 }}>{s.done ? "✓" : "○"}</span>
+              <div className="row-main">
+                <div className="row-title" style={{ textDecoration: s.done ? "line-through" : "none" }}>{s.fa}</div>
+                <div className="row-sub">{s.hint}</div>
+              </div>
+            </button>
+          ))}
+        </section>
+      )}
+
       {/* active work */}
       <section className="card">
         <div className="card-head">

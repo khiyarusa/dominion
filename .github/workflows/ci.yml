@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck (all workspaces)
+        run: pnpm -r typecheck
+      - name: Unit tests
+        run: pnpm -r test
+      - name: Build player web
+        run: pnpm --filter @dominion/web build
+      - name: Build admin web
+        run: pnpm --filter @dominion/admin-web build
+      - name: Worker bundle dry-run (no deploy)
+        run: cd apps/player-worker && npx wrangler deploy --dry-run --outdir /tmp/player-worker
+      - name: Admin bundle dry-run (no deploy)
+        run: cd apps/admin-worker && npx wrangler deploy --dry-run --outdir /tmp/admin-worker

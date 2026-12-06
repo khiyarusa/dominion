@@ -30,6 +30,15 @@ const res = await fetch(`${BASE}/api/auth/login`, {
 const body = await res.json();
 if (!body.ok) throw new Error("login failed: " + body.error);
 const token = res.headers.get("set-cookie").match(/dmn_sid=([^;]+)/)[1];
+const meRes = await fetch(`${BASE}/api/me`, { headers: { cookie: `dmn_sid=${token}` } });
+const meBody = await meRes.json();
+if (meBody.ok && meBody.data.csrf) {
+  await fetch(`${BASE}/api/chat`, {
+    method: "POST",
+    headers: { cookie: `dmn_sid=${token}`, "content-type": "application/json", "x-csrf": meBody.data.csrf },
+    body: JSON.stringify({ channel: "global", body: "فرماندهان، وضعیت انرژی و فولاد را جدی بگیرید. بازار امشب داغ است." }),
+  }).catch(() => {});
+}
 
 const browser = await chromium.launch({ executablePath: HS, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
 
@@ -37,16 +46,27 @@ async function shots(name, width, height, dsf, routes) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dsf, locale: "fa-IR", isMobile: width < 600, hasTouch: width < 600 });
   await ctx.addCookies([{ name: "dmn_sid", value: token, domain: "127.0.0.1", path: "/", httpOnly: true, secure: false, sameSite: "Lax" }]);
   const page = await ctx.newPage();
-  for (const r of routes) {
+  for (const spec of routes) {
+    const [r, action] = spec.split("@");
     await page.goto(`${BASE}/#/${r}`, { waitUntil: "networkidle" });
-    await page.waitForTimeout(1200);
-    await page.screenshot({ path: `${OUT}${name}-${r}.png`, fullPage: false });
-    console.log("shot", name, r);
+    await page.waitForTimeout(1000);
+    if (action === "chat") {
+      await page.getByText("گفتگو", { exact: true }).click();
+      await page.waitForTimeout(1000);
+    } else if (action === "profile") {
+      await page.getByText("رنکینگ", { exact: true }).click();
+      await page.waitForTimeout(800);
+      const row = page.locator("main .rowlist button.row").first();
+      if (await row.count()) { await row.click(); await page.waitForTimeout(900); }
+    }
+    const file = spec.replace("@", "-");
+    await page.screenshot({ path: `${OUT}${name}-${file}.png`, fullPage: false });
+    console.log("shot", name, file);
   }
   await ctx.close();
 }
 
-await shots("player-360", 360, 760, 2, ["dashboard", "economy", "market", "military", "diplomacy", "world"]);
+await shots("player-360", 360, 760, 2, ["dashboard", "economy", "market", "military", "diplomacy", "world", "world@chat", "world@profile"]);
 await shots("player-390", 390, 844, 2, ["dashboard"]);
 await shots("player-1440", 1440, 900, 1, ["dashboard", "economy", "market"]);
 

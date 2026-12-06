@@ -3,7 +3,7 @@ import type { Me } from "./types";
 import { api } from "./api";
 import { IconBell, IconCommand, IconEconomy, IconGear, IconHandshake, IconShield, IconWorld } from "./icons";
 import { Flag, Sheet } from "./ui";
-import { since } from "./format";
+import { fa, since } from "./format";
 
 const NAV = [
   { key: "dashboard", fa: "فرماندهی", Icon: IconCommand },
@@ -62,7 +62,7 @@ export function Shell({ me, route, go, children, onUnread }: { me: Me; route: st
         )}
         <button className="icon-btn bell-wrap" onClick={openBell} aria-label="اعلان‌ها">
           <IconBell />
-          {unread > 0 && <span className="badge">{unread > 9 ? "۹+" : unread}</span>}
+          {unread > 0 && <span className="badge">{unread > 9 ? "۹+" : fa(unread)}</span>}
         </button>
         <button className="icon-btn" onClick={() => go("settings")} aria-label="تنظیمات">
           <IconGear />

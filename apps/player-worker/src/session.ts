@@ -115,5 +115,5 @@ export async function rateLimit(db: D1Database, key: string, limit: number, wind
     ])
     .catch(() => undefined);
   const row = await one<{ count: number }>(db, "SELECT count FROM rate_limits WHERE key = ?", k);
-  return Math.max(0, limit - (row?.count ?? 1));
+  return Math.max(0, limit - (row?.count ?? 1) + 1);
 }

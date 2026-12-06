@@ -318,6 +318,115 @@ app.post("/api/world/pause", async (c) => {
   return ok(c, { key, paused: parsed.data.paused });
 });
 
+app.get("/api/analytics", async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const [signups, owned, treasury, trade, battles, treaties, messages, top, active] = await Promise.all([
+    all<{ day: string; n: number }>(db, "SELECT substr(created_at,1,10) AS day, COUNT(*) AS n FROM users WHERE created_at >= ? GROUP BY day ORDER BY day", since),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM countries WHERE status = 'owned'"),
+    one<{ t: number }>(db, "SELECT COALESCE(SUM(treasury),0) AS t FROM country_state"),
+    one<{ v: number; n: number }>(db, "SELECT COALESCE(SUM(quantity),0) AS v, COUNT(*) AS n FROM market_fills WHERE created_at >= ?", new Date(Date.now() - 86400_000).toISOString()),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM battle_logs WHERE created_at >= ?", new Date(Date.now() - 86400_000).toISOString()),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM treaties WHERE status = 'active'"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM messages WHERE deleted_at IS NULL AND created_at >= ?", new Date(Date.now() - 86400_000).toISOString()),
+    all<{ id: number; name_fa: string; iso2: string; gdp: number; owner: string | null; treasury: number | null }>(
+      db,
+      `SELECT c.id, c.name_fa, c.iso2, c.gdp, u.handle AS owner, s.treasury
+         FROM countries c LEFT JOIN users u ON u.id = c.owner_id LEFT JOIN country_state s ON s.country_id = c.id
+        WHERE c.status = 'owned' ORDER BY c.gdp DESC LIMIT 10`,
+    ),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM users WHERE last_seen_at >= ?", new Date(Date.now() - 86400_000).toISOString()),
+  ]);
+  return ok(c, {
+    signups,
+    owned: owned?.n ?? 0,
+    active24h: active?.n ?? 0,
+    treasury: treasury?.t ?? 0,
+    trade24h: trade ?? { v: 0, n: 0 },
+    battles24h: battles?.n ?? 0,
+    treaties: treaties?.n ?? 0,
+    messages24h: messages?.n ?? 0,
+    top,
+  });
+});
+
+app.post("/api/announce", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({ title: z.string().min(3).max(80), body: z.string().min(3).max(600), audience: z.enum(["all", "owned"]) });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return fail(c, "invalid_input", 400);
+  const db = c.env.DB;
+  const users = parsed.data.audience === "all"
+    ? await all<{ id: number }>(db, "SELECT id FROM users WHERE status = 'active'")
+    : await all<{ id: number }>(db, "SELECT owner_id AS id FROM countries WHERE status = 'owned' AND owner_id IS NOT NULL");
+  const stamp = now();
+  if (users.length) {
+    const stmts = users.map((u) =>
+      db.prepare("INSERT INTO notifications (user_id, kind, severity, title_fa, body_fa, link, created_at) VALUES (?, 'announcement', 2, ?, ?, 'dashboard', ?)")
+        .bind(u.id, parsed.data.title, parsed.data.body, stamp),
+    );
+    await db.batch(stmts);
+  }
+  await db.prepare(
+    `INSERT INTO game_events (category, severity, template_key, payload_json, visibility, created_at)
+     VALUES ('world', 2, 'admin.announcement', ?, 'public', ?)`,
+  ).bind(JSON.stringify({ title: parsed.data.title, body: parsed.data.body }), stamp).run();
+  await db.prepare("INSERT INTO announcements (title, body, audience, created_by, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(parsed.data.title, parsed.data.body, parsed.data.audience, s.admin.id, stamp).run();
+  await audit(db, s.admin.id, "world.announce", `audience:${parsed.data.audience}`, { recipients: users.length }, parsed.data.title);
+  return ok(c, { recipients: users.length });
+});
+
+app.get("/api/reports", async (c) => {
+  await requireAdmin(c);
+  const rows = await all<any>(
+    c.env.DB,
+    `SELECT r.*, u.handle AS reporter, t.handle AS target, m.body AS message
+       FROM player_reports r JOIN users u ON u.id = r.reporter_user_id JOIN users t ON t.id = r.target_user_id
+       LEFT JOIN messages m ON m.id = r.message_id
+      ORDER BY CASE r.status WHEN 'open' THEN 0 ELSE 1 END, r.id DESC LIMIT 100`,
+  );
+  return ok(c, { reports: rows });
+});
+
+app.post("/api/reports/:id/resolve", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({ action: z.enum(["resolved", "dismissed"]), note: z.string().max(300).optional() });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return fail(c, "invalid_input", 400);
+  const id = Number(c.req.param("id"));
+  await c.env.DB.prepare("UPDATE player_reports SET status = ?, resolved_by = ?, resolution = ? WHERE id = ?")
+    .bind(parsed.data.action, s.admin.id, parsed.data.note ?? null, id)
+    .run();
+  await audit(c.env.DB, s.admin.id, "moderation.report", `report:${id}`, { action: parsed.data.action }, parsed.data.note ?? "moderation");
+  return ok(c, { resolved: true });
+});
+
+app.get("/api/chat", async (c) => {
+  await requireAdmin(c);
+  const rows = await all<any>(
+    c.env.DB,
+    `SELECT m.id, m.body, m.created_at, m.deleted_at, u.handle, c.name_fa AS country
+       FROM messages m JOIN users u ON u.id = m.user_id LEFT JOIN countries c ON c.owner_id = u.id
+      WHERE m.conversation_id = (SELECT id FROM conversations WHERE key = 'global')
+      ORDER BY m.id DESC LIMIT 60`,
+  );
+  return ok(c, { messages: rows });
+});
+
+app.post("/api/chat/:id/delete", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const reason = String(body?.reason ?? "moderation");
+  const id = Number(c.req.param("id"));
+  await c.env.DB.prepare("UPDATE messages SET deleted_at = ?, deleted_by = ? WHERE id = ?").bind(now(), s.admin.id, id).run();
+  await audit(c.env.DB, s.admin.id, "moderation.message_delete", `message:${id}`, {}, reason);
+  return ok(c, { deleted: true });
+});
+
 app.get("/api/audit", async (c) => {
   await requireAdmin(c);
   const rows = await all<{ id: number; admin_id: number; action: string; target: string; detail_json: string; reason: string; created_at: string; email: string }>(

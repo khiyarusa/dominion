@@ -179,7 +179,7 @@ export function App() {
       </header>
       <div className="wrap">
         <div className="tabs">
-          {([["overview", "نمای کلی"], ["users", "کاربران"], ["countries", "کشورها"], ["world", "جهان"], ["config", "پیکربندی"], ["audit", "گزارش حسابرسی"]] as [string, string][]).map(([k, fa]) => (
+          {([["overview", "نمای کلی"], ["users", "کاربران"], ["countries", "کشورها"], ["world", "جهان"], ["analytics", "آنالیتیکس"], ["reports", "گزارش‌ها"], ["config", "پیکربندی"], ["audit", "حسابرسی"]] as [string, string][]).map(([k, fa]) => (
             <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{fa}</button>
           ))}
         </div>
@@ -187,6 +187,8 @@ export function App() {
         {tab === "users" && <UsersTab />}
         {tab === "countries" && <CountriesTab />}
         {tab === "world" && <WorldTab />}
+        {tab === "analytics" && <AnalyticsTab />}
+        {tab === "reports" && <ReportsTab />}
         {tab === "config" && <ConfigTab />}
         {tab === "audit" && <AuditTab />}
       </div>
@@ -311,6 +313,7 @@ function WorldTab() {
         <p className="hint" style={{ marginTop: 8 }}>توقف یک زیرسیستم، برنامه را متوقف نمی‌کند؛ فقط دستورهای نوشتنی آن حوزه رد می‌شوند.</p>
         <p className="hint">آخرین تسویه روزانه: {data.lastSettlement?.day ?? "—"} ({data.lastSettlement?.n ?? 0} کشور)</p>
       </div>
+      <AnnouncementForm />
       <div className="card">
         <h3>عملیات فعال</h3>
         <table className="table">
@@ -326,6 +329,104 @@ function WorldTab() {
         </table>
         {data.operations.length === 0 && <p className="sub">عملیات فعالی نیست.</p>}
       </div>
+    </div>
+  );
+}
+
+function AnnouncementForm() {
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [audience, setAudience] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  async function send() {
+    setBusy(true); setMsg("");
+    try {
+      const r = await api<{ recipients: number }>("/announce", { method: "POST", body: JSON.stringify({ title, body, audience }) });
+      setMsg(`برای ${r.recipients} کاربر ارسال شد.`); setTitle(""); setBody("");
+    } catch (e: any) { setMsg(e.message); }
+    setBusy(false);
+  }
+  return (
+    <div className="card">
+      <h3>اعلان عمومی</h3>
+      <div className="field"><label>عنوان</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} /></div>
+      <div className="field"><label>متن</label><textarea className="input" style={{ minHeight: 80 }} value={body} onChange={(e) => setBody(e.target.value)} maxLength={600} /></div>
+      <div className="field"><label>مخاطب</label><select className="input" value={audience} onChange={(e) => setAudience(e.target.value)}><option value="all">همه کاربران</option><option value="owned">فقط فرماندهان</option></select></div>
+      <button className="btn primary" disabled={busy || title.length < 3 || body.length < 3} onClick={send}>{busy ? "…" : "ارسال اعلان"}</button>
+      {msg && <p className="hint" style={{ marginTop: 6 }}>{msg}</p>}
+    </div>
+  );
+}
+
+function AnalyticsTab() {
+  const { data, err } = useAsync<any>(() => api("/analytics"), []);
+  if (err) return <div className="err">{err}</div>;
+  if (!data) return <p className="sub">…</p>;
+  const max = Math.max(1, ...data.signups.map((s: any) => s.n));
+  return (
+    <div className="grid" style={{ display: "grid", gap: 12 }}>
+      <div className="grid g4" style={{ display: "grid", gap: 10 }}>
+        <div className="card"><div className="k">فعال ۲۴س</div><div className="big num">{data.active24h}</div></div>
+        <div className="card"><div className="k">کشورهای فعال</div><div className="big num">{data.owned}</div></div>
+        <div className="card"><div className="k">معاملات ۲۴س</div><div className="big num">{data.trade24h.n}</div></div>
+        <div className="card"><div className="k">نبردهای ۲۴س</div><div className="big num">{data.battles24h}</div></div>
+        <div className="card"><div className="k">پیمان‌های فعال</div><div className="big num">{data.treaties}</div></div>
+        <div className="card"><div className="k">پیام ۲۴س</div><div className="big num">{data.messages24h}</div></div>
+        <div className="card"><div className="k">خزانه کل</div><div className="big num">{(data.treasury / 100 / 1e9).toFixed(1)}B</div></div>
+      </div>
+      <div className="card">
+        <h3>ثبت‌نام ۷ روز</h3>
+        <div style={{ display: "flex", alignItems: "end", gap: 6, height: 90 }}>
+          {data.signups.map((s: any) => (
+            <div key={s.day} title={`${s.day}: ${s.n}`} style={{ flex: 1, maxWidth: 56, textAlign: "center" }}>
+              <div style={{ height: `${(s.n / max) * 70}px`, background: "linear-gradient(180deg,#7fa8cc,#33465c)", borderRadius: 4 }} />
+              <div className="hint" style={{ fontSize: 9 }}>{s.day.slice(5)}</div>
+            </div>
+          ))}
+          {data.signups.length === 0 && <p className="sub">داده‌ای نیست.</p>}
+        </div>
+      </div>
+      <div className="card">
+        <h3>۱۰ کشور برتر</h3>
+        <table className="table"><thead><tr><th>#</th><th>کشور</th><th>فرمانده</th><th>GDP</th><th>خزانه</th></tr></thead>
+          <tbody>{data.top.map((c: any, i: number) => (
+            <tr key={c.id}><td className="num">{i + 1}</td><td>{c.name_fa}</td><td dir="ltr">{c.owner}</td><td className="num">{(c.gdp / 1e9).toFixed(0)}B</td><td className="num">{c.treasury == null ? "—" : (c.treasury / 100 / 1e9).toFixed(1) + "B"}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ReportsTab() {
+  const { data, err, reload } = useAsync<{ reports: any[] }>(() => api("/reports"), []);
+  async function resolve(id: number, action: string) {
+    const note = prompt("یادداشت رسیدگی (اختیاری):") ?? "";
+    try { await api(`/reports/${id}/resolve`, { method: "POST", body: JSON.stringify({ action, note }) }); reload(); }
+    catch (e: any) { alert(e.message); }
+  }
+  if (err) return <div className="err">{err}</div>;
+  return (
+    <div className="card">
+      <h3>گزارش‌های بازیکنان</h3>
+      <table className="table">
+        <thead><tr><th>#</th><th>گزارش‌دهنده</th><th>هدف</th><th>پیام</th><th>وضعیت</th><th>اقدام</th></tr></thead>
+        <tbody>
+          {data?.reports.map((r) => (
+            <tr key={r.id}>
+              <td className="num">{r.id}</td><td dir="ltr">{r.reporter}</td><td dir="ltr">{r.target}</td>
+              <td style={{ maxWidth: 260 }}>{r.message ?? "—"}<div className="hint">{r.reason}</div></td>
+              <td><span className={`pill ${r.status === "open" ? "bad" : "ok"}`}>{r.status}</span></td>
+              <td>
+                <button className="btn sm" onClick={() => resolve(r.id, "resolved")}>رسیدگی</button>{" "}
+                <button className="btn sm ghost" onClick={() => resolve(r.id, "dismissed")}>رد</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {data?.reports.length === 0 && <p className="sub">گزارشی نیست.</p>}
     </div>
   );
 }

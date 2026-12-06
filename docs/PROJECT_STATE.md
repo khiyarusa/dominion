@@ -10,8 +10,8 @@ Last updated: 2026-12-06
       research, market, news/rankings, independent admin console, deployment
 - [x] Stage 2 — ownership, economy, construction, research, market, admin economy controls
 - [x] Stage 3 — military, territory, phased war, diplomacy, alliances, notifications, admin world control
-- [ ] Stage 4 — WebSockets/presence, notifications, chat, event builder, analytics
-- [ ] Stage 5 — hardening, load, visual QA, launch
+- [x] Stage 4 — chat (global/alliance/DM), profiles, onboarding, analytics, announcements, moderation, CI, backup
+- [ ] Stage 5 — hardening, load, restore drill, launch
 
 ## Live
 

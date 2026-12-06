@@ -1,7 +1,7 @@
 // Local admin end-to-end: bootstrap, TOTP login, overview/world/config, screenshots.
 import { chromium } from "playwright-core";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { newTotpSecret, totpCode, base32Decode } from "../packages/core/src/auth.ts";
 
 const BASE = process.env.ADMIN ?? "http://127.0.0.1:8788";
@@ -31,13 +31,16 @@ const status = await call("/api/setup/status");
 console.log("setup", status);
 const email = process.env.EMAIL ?? "admin@dominion.local";
 const password = process.env.PASS ?? "Adm1n-Dominion-Strong!";
-let secret = newTotpSecret();
+const SECRET_FILE = fileURLToPath(new URL("../.cache/admin-totp", import.meta.url));
+mkdirSync(fileURLToPath(new URL("../.cache/", import.meta.url)), { recursive: true });
+let secret = existsSync(SECRET_FILE) ? readFileSync(SECRET_FILE, "utf8").trim() : newTotpSecret();
 if (status.needsSetup) {
   const p = await call(`/api/auth/params?email=${encodeURIComponent(email)}`);
   await call("/api/setup", {
     method: "POST",
     body: { token, email, displayName: "Ops Lead", salt: p.salt, iterations: p.iterations, authKey: await kdf(password, p.salt, p.iterations), totpSecret: secret },
   });
+  writeFileSync(SECRET_FILE, secret, { mode: 0o600 });
   console.log("admin created");
 } else {
   // existing local admin: reuse the secret only if provided

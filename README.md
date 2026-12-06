@@ -4,7 +4,7 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 
 - **Player:** https://dominion-player.z-e-u-s-r2oat3.workers.dev
 - **Admin (independent):** https://dominion-admin.z-e-u-s-r2oat3.workers.dev
-- **Status:** Stages 1–3 deployed on Cloudflare Free Tier (D1 + Workers, $0/month): economy, construction, research, market, military, territory, war, diplomacy, alliances, notifications, independent admin.
+- **Status:** Stages 1–4 deployed on Cloudflare Free Tier (D1 + Workers, $0/month): economy, construction, research, market, military, territory, war, diplomacy, alliances, global/alliance/DM chat, country & player profiles, notifications, full admin (analytics, announcements, moderation, world control), unit tests, CI, D1 backup.
 - **Owner directive applied:** fully free, Cloudflare-only, portable to MySQL/VPS later.
 
 ## Documents
@@ -13,6 +13,8 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 | --- | --- |
 | [STAGE_1_REPORT.md](docs/STAGE_1_REPORT.md) | Foundation, economy, market, admin, deployment |
 | [STAGE_3_REPORT.md](docs/STAGE_3_REPORT.md) | Military, territory, war, diplomacy, alliances, notifications |
+| [STAGE_4_REPORT.md](docs/STAGE_4_REPORT.md) | Social chat, profiles, onboarding, analytics, moderation, CI, backup |
+| [BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | D1 export and restore drill |
 | [FREE_TIER_ARCHITECTURE.md](docs/FREE_TIER_ARCHITECTURE.md) | D1/client-KDF/workers.dev deviations and the MySQL/VPS migration path |
 | [PROJECT_STATE.md](docs/PROJECT_STATE.md) | Living checklist |
 | [GDD.md](docs/GDD.md) | Full game design (economy, construction, research, war, diplomacy) |
