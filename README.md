@@ -4,7 +4,7 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 
 - **Player:** https://dominion-player.z-e-u-s-r2oat3.workers.dev
 - **Admin (independent):** https://dominion-admin.z-e-u-s-r2oat3.workers.dev
-- **Status:** Live on Cloudflare Free Tier ($0/month). Economy, construction, research, market, military, territory, war, diplomacy, alliances, chat, profiles, notifications, world-status map, and a redesigned admin console (analytics, announcements, moderation, world control, integrity checks, password/TOTP security). 14 unit tests, CI, D1 backup and a verified restore drill.
+- **Status:** Live on Cloudflare Free Tier ($0/month). Economy (currency: «اعتبار»), construction, research, market, military, territory, war, diplomacy, alliances, chat, profiles, notifications, world-status map, and a redesigned admin console (analytics, announcements, moderation, world control, integrity checks, password/TOTP security). 14 unit tests, CI, D1 backup and a verified restore drill.
 - **Owner directive applied:** fully free, Cloudflare-only, portable to MySQL/VPS later.
 
 ## Documents

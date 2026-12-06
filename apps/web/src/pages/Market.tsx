@@ -44,7 +44,7 @@ export function Market({ notify }: { notify: (m: string, t?: "ok" | "err") => vo
           countryId,
           resource,
           side,
-          price: Math.round(p * 100),
+          price: Math.round(p),
           quantity: Math.round(q * 1000),
         }),
       });
@@ -131,7 +131,7 @@ export function Market({ notify }: { notify: (m: string, t?: "ok" | "err") => vo
             </div>
             <div className="two">
               <div className="field">
-                <label className="label">قیمت هر واحد (IRU)</label>
+                <label className="label">قیمت هر واحد (اعتبار)</label>
                 <input className="input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="مثلاً 120.50" dir="ltr" />
               </div>
               <div className="field">
@@ -141,7 +141,7 @@ export function Market({ notify }: { notify: (m: string, t?: "ok" | "err") => vo
             </div>
             <div className="hint" style={{ marginTop: 8 }}>
               {side === "buy"
-                ? `مجموع تقریبی: ${money(Math.round((Number(price) || 0) * (Number(qty) || 0) * 100))} از خزانه بلوکه می‌شود.`
+                ? `مجموع تقریبی: ${money(Math.round((Number(price) || 0) * (Number(qty) || 0)))} از خزانه بلوکه می‌شود.`
                 : `این مقدار از انبار شما بلوکه می‌شود.`}
             </div>
             <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy} onClick={submit}>

@@ -16,8 +16,8 @@ export function fcompact(v: number): string {
   return sign + fa(abs.toFixed(1));
 }
 
-/** stored centi-IRU, isolated so Persian digits and the Latin unit keep their order */
-export const money = (centi: number) => "\u2066" + fcompact(centi / 100) + " IRU\u2069";
+/** money is stored in whole credits (the game currency) */
+export const money = (v: number) => fcompact(v) + " اعتبار";
 /** stored milli-units */
 export const units = (milli: number) => fcompact(milli / 1000);
 export const pct = (bp: number, digits = 0) => fa((bp / 100).toFixed(digits)) + "٪";

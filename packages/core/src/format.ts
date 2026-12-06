@@ -4,10 +4,9 @@ export function faNum(s: string): string {
   return s.replace(/[0-9]/g, (d) => FA_DIGITS[Number(d)]!);
 }
 
-/** money is stored in centi-IRU (1 IRU = 100) */
-export function money(centi: number): string {
-  const v = centi / 100;
-  return compact(v) + " IRU";
+/** money is stored in whole credits (the shared game currency) */
+export function money(v: number): string {
+  return compact(v) + " اعتبار";
 }
 
 export function compact(v: number): string {

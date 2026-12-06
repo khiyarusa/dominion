@@ -80,11 +80,11 @@ export function Dashboard({ go }: { go: (r: string) => void }) {
         </div>
 
         <div className="hero-stats">
-          <div><span>درآمد روزانه</span><b className="pos">{fcompact(flows.revenue / 100)}</b></div>
-          <div><span>هزینه روزانه</span><b className="crit">{fcompact(flows.costs / 100)}</b></div>
+          <div><span>درآمد روزانه</span><b className="pos">{fcompact(flows.revenue)}</b></div>
+          <div><span>هزینه روزانه</span><b className="crit">{fcompact(flows.costs)}</b></div>
           <div><span>تولید ناخالص</span><b>{fcompact(country.gdp)}</b></div>
         </div>
-        <div className="hint" style={{ marginTop: 6 }}>واحد پول: IRU</div>
+        <div className="hint" style={{ marginTop: 6 }}>واحد پول: اعتبار</div>
 
         <div className="two" style={{ marginTop: 12 }}>
           <div>

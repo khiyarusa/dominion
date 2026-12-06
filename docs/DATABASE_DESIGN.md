@@ -14,7 +14,7 @@ for the legacy local instance. All timestamps UTC. All money/resources integer f
 | Time | `DATETIME(3)` UTC, never `TIMESTAMP` (avoids session TZ surprises) |
 | Primary keys | `BIGINT UNSIGNED AUTO_INCREMENT` internally; public entities also get `public_id CHAR(26)` (ULID) |
 | Booleans | `TINYINT(1)` |
-| Money | `BIGINT` **centi-IRU** (scale 100). Signed, so bugs surface instead of wrapping |
+| Money | `BIGINT` **credits** (whole units in the shipped build; signed, so bugs surface instead of wrapping) |
 | Resources | `BIGINT` **milli-units** (scale 1000) |
 | Ratios | `INT` basis points 0–10000 |
 | JSON | `JSON` only for payloads/terms that are schema-validated in the app; never for core amounts |

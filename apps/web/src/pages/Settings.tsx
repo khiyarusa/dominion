@@ -55,7 +55,8 @@ export function Settings({ me, onLogout, notify }: { me: Me; onLogout: () => voi
 
       <section className="card">
         <div className="card-head"><div className="card-title">درباره جهان</div></div>
-        <div className="row"><div className="row-main"><div className="row-title">یک جهان مشترک</div><div className="row-sub">بدون ریست، بدون سرور دوم، بدون NPC</div></div></div>
+        <div className="row"><div className="row-main"><div className="row-title">واحد پول</div><div className="row-sub">«اعتبار» واحد مشترک مالی جهان است؛ همهٔ خزانه‌ها و معامله‌ها با آن حساب می‌شوند.</div></div></div>
+        <div className="row"><div className="row-main"><div className="row-title">یک جهان مشترک</div><div className="row-sub">بدون ریست و بدون کشور شبیه‌سازی‌شده</div></div></div>
         <div className="row"><div className="row-main"><div className="row-title">کشورهای بدون فرمانده</div><div className="row-sub">کاملاً خاموش؛ نه تولید، نه تجارت، نه جنگ</div></div></div>
         <div className="row"><div className="row-main"><div className="row-title">نسخه</div><div className="row-sub">DOMINION 0.1.0 · Cloudflare Free Tier</div></div><span className="pill">{fnum(196)} کشور</span></div>
       </section>

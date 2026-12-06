@@ -112,7 +112,7 @@ export function Select({ onDone }: { onDone: () => void }) {
                 <Flag iso2={c.iso2} name={c.nameFa} />
                 <div className="cc-main">
                   <div className="cc-name">{c.nameFa}</div>
-                  <div className="cc-sub">{fcompact(c.population)} نفر · {fcompact(c.gdp)} IRU</div>
+                  <div className="cc-sub">{fcompact(c.population)} نفر · {fcompact(c.gdp)} اعتبار</div>
                 </div>
                 {c.owner ? <span className="pill">تحت فرمان {c.owner}</span> : <span className="pill teal">آزاد</span>}
               </button>

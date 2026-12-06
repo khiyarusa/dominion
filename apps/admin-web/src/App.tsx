@@ -275,7 +275,7 @@ function Overview({ setPage, toast }: { setPage: (p: string) => void; toast: (m:
       <div className="kpis">
         <div className="kpi"><div className="k">کاربران</div><div className="v">{data.users}</div><div className="d">ثبت‌شده</div></div>
         <div className="kpi"><div className="k">کشورهای فعال</div><div className="v">{data.owned} <span style={{ fontSize: 13, color: "var(--muted)" }}>/ ۱۹۶</span></div><div className="d">{data.unowned} بدون فرمانده</div></div>
-        <div className="kpi"><div className="k">خزانهٔ جهان</div><div className="v">{(data.treasury / 100 / 1e9).toFixed(1)}B</div><div className="d">IRU</div></div>
+        <div className="kpi"><div className="k">خزانهٔ جهان (اعتبار)</div><div className="v">{(data.treasury / 1e9).toFixed(1)} میلیارد</div><div className="d">اعتبار</div></div>
         <div className="kpi"><div className="k">معاملات ۲۴س</div><div className="v">{data.market24h.trades}</div><div className="d">حجم {(data.market24h.volume / 1000).toFixed(0)} واحد</div></div>
       </div>
       <div className="grid2">
@@ -328,7 +328,7 @@ function Users({ toast }: { toast: (m: string, t?: "ok" | "err") => void }) {
                 <td className="num">{u.id}</td>
                 <td><b dir="ltr">@{u.handle}</b><div className="hint">{u.display_name}</div></td>
                 <td>{u.country ?? "—"}</td>
-                <td className="num">{u.treasury == null ? "—" : (u.treasury / 100 / 1e9).toFixed(2) + "B"}</td>
+                <td className="num">{u.treasury == null ? "—" : (u.treasury / 1e9).toFixed(2) + " میلیارد"}</td>
                 <td><Badge tone={u.status === "active" ? "ok" : "bad"}>{u.status}</Badge></td>
                 <td className="hint">{u.last_seen_at ? new Date(u.last_seen_at).toLocaleString("fa-IR") : "—"}</td>
               </tr>
@@ -377,10 +377,10 @@ function UserDrawer({ id, onClose, onChanged, toast }: { id: number; onClose: ()
             <div className="kpi"><div className="k">گزارش‌های دریافتی</div><div className="v" style={{ fontSize: 16 }}>{data.reports}</div></div>
           </div>
           {data.country && (
-            <div className="row"><div className="row-main"><div className="row-title">{data.country.name_fa}</div><div className="row-sub">GDP {(data.country.gdp / 1e9).toFixed(0)}B · خزانه {data.state ? (data.state.treasury / 100 / 1e9).toFixed(2) + "B" : "—"}</div></div><Badge tone="brass">{data.country.iso2}</Badge></div>
+            <div className="row"><div className="row-main"><div className="row-title">{data.country.name_fa}</div><div className="row-sub">GDP {(data.country.gdp / 1e9).toFixed(0)}B · خزانه {data.state ? (data.state.treasury / 1e9).toFixed(2) + " میلیارد" : "—"}</div></div><Badge tone="brass">{data.country.iso2}</Badge></div>
           )}
           <div className="row"><div className="row-main"><div className="row-title">عضویت</div><div className="row-sub">{new Date(data.user.created_at).toLocaleString("fa-IR")}</div></div></div>
-          <div className="row"><div className="row-main"><div className="row-title">گردش مالی ثبت‌شده</div><div className="row-sub">بستانکار {(data.ledger.credit / 100 / 1e9).toFixed(2)}B · بدهکار {(data.ledger.debit / 100 / 1e9).toFixed(2)}B</div></div></div>
+          <div className="row"><div className="row-main"><div className="row-title">گردش مالی ثبت‌شده</div><div className="row-sub">بستانکار {(data.ledger.credit / 1e9).toFixed(2)} میلیارد · بدهکار {(data.ledger.debit / 1e9).toFixed(2)} میلیارد</div></div></div>
           <div className="field" style={{ marginTop: 12 }}><label>وضعیت جدید</label>
             <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="active">فعال</option><option value="restricted">محدود</option><option value="suspended">تعلیق</option><option value="banned">مسدود</option>
@@ -418,7 +418,7 @@ function Countries({ toast }: { toast: (m: string, t?: "ok" | "err") => void }) 
                 <td>{c.name_fa} <span className="hint">{c.iso2}</span></td>
                 <td dir="ltr">{c.owner ?? "—"}</td>
                 <td className="num">{(c.gdp / 1e9).toFixed(0)}B</td>
-                <td className="num">{c.treasury == null ? "—" : (c.treasury / 100 / 1e9).toFixed(2) + "B"}</td>
+                <td className="num">{c.treasury == null ? "—" : (c.treasury / 1e9).toFixed(2) + " میلیارد"}</td>
                 <td className="num">{c.stability_bp == null ? "—" : (c.stability_bp / 100).toFixed(0) + "%"}</td>
               </tr>
             ))}
@@ -441,7 +441,7 @@ function CountryDrawer({ id, onClose }: { id: number; onClose: () => void }) {
         <>
           <div className="kpis" style={{ gridTemplateColumns: "1fr 1fr" }}>
             <div className="kpi"><div className="k">GDP</div><div className="v" style={{ fontSize: 18 }}>{(data.country.gdp / 1e9).toFixed(0)}B</div></div>
-            <div className="kpi"><div className="k">خزانه</div><div className="v" style={{ fontSize: 18 }}>{data.state ? (data.state.treasury / 100 / 1e9).toFixed(2) + "B" : "—"}</div></div>
+            <div className="kpi"><div className="k">خزانه</div><div className="v" style={{ fontSize: 18 }}>{data.state ? (data.state.treasury / 1e9).toFixed(2) + " میلیارد" : "—"}</div></div>
             <div className="kpi"><div className="k">ارتش</div><div className="v" style={{ fontSize: 18 }}>{data.army.qty}</div><div className="d">آمادگی {Math.round(data.army.readiness / 100)}%</div></div>
             <div className="kpi"><div className="k">تأسیسات فعال</div><div className="v" style={{ fontSize: 18 }}>{data.buildings}</div></div>
           </div>
@@ -581,7 +581,7 @@ function Analytics() {
         <div className="kpi"><div className="k">نبرد ۲۴س</div><div className="v">{data.battles24h}</div></div>
         <div className="kpi"><div className="k">پیمان فعال</div><div className="v">{data.treaties}</div></div>
         <div className="kpi"><div className="k">پیام ۲۴س</div><div className="v">{data.messages24h}</div></div>
-        <div className="kpi"><div className="k">خزانه کل</div><div className="v">{(data.treasury / 100 / 1e9).toFixed(1)}B</div></div>
+        <div className="kpi"><div className="k">خزانهٔ کل (اعتبار)</div><div className="v">{(data.treasury / 1e9).toFixed(1)} میلیارد</div></div>
         <div className="kpi"><div className="k">میانگین GDP</div><div className="v">{(data.top.reduce((n: number, c: any) => n + c.gdp, 0) / Math.max(1, data.top.length) / 1e9).toFixed(0)}B</div></div>
       </div>
       <Card title="ثبت‌نام ۷ روز">
@@ -596,7 +596,7 @@ function Analytics() {
         <div className="table-wrap" style={{ border: 0 }}>
           <table className="tbl">
             <thead><tr><th>#</th><th>کشور</th><th>فرمانده</th><th>GDP</th><th>خزانه</th></tr></thead>
-            <tbody>{data.top.map((c: any, i: number) => <tr key={c.id}><td className="num">{i + 1}</td><td>{c.name_fa}</td><td dir="ltr">{c.owner}</td><td className="num">{(c.gdp / 1e9).toFixed(0)}B</td><td className="num">{c.treasury == null ? "—" : (c.treasury / 100 / 1e9).toFixed(1) + "B"}</td></tr>)}</tbody>
+            <tbody>{data.top.map((c: any, i: number) => <tr key={c.id}><td className="num">{i + 1}</td><td>{c.name_fa}</td><td dir="ltr">{c.owner}</td><td className="num">{(c.gdp / 1e9).toFixed(0)}B</td><td className="num">{c.treasury == null ? "—" : (c.treasury / 1e9).toFixed(1) + " میلیارد"}</td></tr>)}</tbody>
           </table>
         </div>
       </Card>
