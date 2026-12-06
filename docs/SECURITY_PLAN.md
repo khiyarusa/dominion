@@ -1,3 +1,5 @@
+> **Implementation note (2026-12-07):** production admin MFA is enforced with first-login TOTP enrollment; admin audit is hash-chained; RBAC is a static role map. The D1 deployment uses one database binding for both Workers, so database-level separation remains a documented limitation.
+
 # SECURITY PLAN — WORLD WAR III: DOMINION
 
 Adversary assumption: a public, competitive game with money-like resources, persistent ownership and

@@ -4,6 +4,7 @@ export interface Env {
   AUTH_PEPPER: string;
   SESSION_PEPPER: string;
   ENVIRONMENT: string;
+  SCHEDULER_SECRET?: string;
 }
 
 export const nowIso = () => new Date().toISOString();
@@ -60,8 +61,10 @@ export interface StateRow {
   stability_bp: number;
   satisfaction_bp: number;
   tax_bp: number;
-  inflation_bp: number;
-  fx_bp: number;
+  inflation_bp?: number;
+  fx_bp?: number;
+  economic_output: number;
+  deficit_days: number;
   last_settled_at: string;
   updated_at: string;
   war_exhaustion_bp?: number;

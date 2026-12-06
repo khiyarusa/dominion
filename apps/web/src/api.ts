@@ -50,6 +50,7 @@ export const ERROR_FA: Record<string, string> = {
   no_country: "ابتدا یک کشور انتخاب کنید.",
   insufficient_funds: "موجودی خزانه کافی نیست.",
   insufficient_steel: "فولاد کافی در انبار نیست.",
+  insufficient_materials: "مواد صنعتی کافی نیست.",
   insufficient_rare: "مواد کمیاب کافی نیست.",
   insufficient_resource: "موجودی این منبع کافی نیست.",
   insufficient_resources: "منابع کافی نیست.",

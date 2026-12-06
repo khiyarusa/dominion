@@ -5,7 +5,6 @@ import {
   dailyFlows,
   modifiersFrom,
   controlFactor as computeControl,
-  importPremium,
   type BuildingKey,
   type CountryProfile,
   type DailyFlows,
@@ -30,8 +29,7 @@ const RESOURCE_NET: Record<ResourceKey, keyof DailyFlows> = {
   energy: "energyNet",
   food: "foodNet",
   steel: "steelProd",
-  aluminium: "aluProd",
-  rare_minerals: "rareProd",
+  materials: "materialsProd",
 };
 
 export async function loadGame(db: D1Database, countryId: number): Promise<GameCtx | null> {
@@ -58,7 +56,7 @@ export async function loadGame(db: D1Database, countryId: number): Promise<GameC
     buildings,
     techs,
     control: computeControl(regions, countryId),
-    militaryUpkeep: Math.round((await militaryUpkeep(db, countryId, country.gdp)) * importPremium(state.fx_bp)),
+    militaryUpkeep: await militaryUpkeep(db, countryId, state.economic_output || Math.round(country.gdp * 0.9)),
     warExhaustionBp: state.war_exhaustion_bp ?? 0,
   };
 }
@@ -67,17 +65,15 @@ export function flowsFor(ctx: GameCtx): DailyFlows {
   const mods = modifiersFrom(ctx.buildings, ctx.techs);
   const exhaustion = Math.max(0.55, 1 - ctx.warExhaustionBp / 20000);
   return dailyFlows({
-    gdp: ctx.country.gdp,
+    gdp: ctx.state.economic_output || Math.round(ctx.country.gdp * 0.9),
     population: ctx.country.population,
     profile: ctx.profile,
     taxBp: ctx.state.tax_bp,
     satisfactionBp: ctx.state.satisfaction_bp,
-    debt: ctx.state.debt,
     buildingLevels: ctx.buildings.reduce((s, b) => s + b.level, 0),
     mods,
     militaryUpkeep: ctx.militaryUpkeep,
     controlFactor: ctx.control * exhaustion,
-    fxBp: ctx.state.fx_bp,
   });
 }
 
@@ -181,23 +177,20 @@ export async function settleCountry(db: D1Database, countryId: number): Promise<
     if (stability < 6000) stability += Math.ceil(20 * days);
     if (satisfaction < 6000) satisfaction += Math.ceil(20 * days);
   }
-  const fx = ctx.state.fx_bp;
-  const debtRatio = ctx.state.debt / Math.max(1, ctx.country.gdp);
-  const target = Math.max(
-    ECON.fxMin,
-    Math.min(
-      ECON.fxMax,
-      ECON.fxTargetBase +
-        (stability - 6000) * 0.4 -
-        ctx.warExhaustionBp * 0.6 -
-        debtRatio * 2000 +
-        (ctx.state.treasury + treasuryDelta >= 0 ? 250 : -400),
-    ),
+  const output = ctx.state.economic_output || Math.round(ctx.country.gdp * 0.9);
+  const buildingLevels = ctx.buildings.reduce((sum, b) => sum + b.level, 0);
+  const growthPerDay = 0.00004 + buildingLevels * 0.000012 + (stability - 6000) * 0.0000004 - ctx.warExhaustionBp * 0.0000004;
+  const newOutput = Math.max(
+    Math.round(ctx.country.gdp * 0.3),
+    Math.round(output * (1 + Math.max(-0.002, Math.min(0.012, growthPerDay)) * Math.min(3, days))),
   );
-  const newFx = Math.max(ECON.fxMin, Math.min(ECON.fxMax, Math.round(fx + (target - fx) * ECON.fxMoveRate * Math.min(3, days))));
-  const inflation = Math.max(0, Math.min(10000, Math.round(((10000 - newFx) / Math.max(1, newFx)) * 10000)));
-  if (newFx < 7000) satisfaction -= Math.ceil(55 * days);
-  if (newFx > 11000) satisfaction += Math.ceil(10 * days);
+  const newExhaustion = Math.max(0, Math.round(ctx.warExhaustionBp - 120 * Math.min(3, days)));
+  let deficitDays = ctx.state.deficit_days ?? 0;
+  if (ctx.state.treasury + treasuryDelta < 0) {
+    deficitDays += Math.ceil(days);
+    stability -= Math.ceil(55 * days);
+    satisfaction -= Math.ceil(35 * days);
+  } else deficitDays = 0;
 
   stability = Math.max(0, Math.min(10000, stability));
   satisfaction = Math.max(0, Math.min(10000, satisfaction));
@@ -212,11 +205,11 @@ export async function settleCountry(db: D1Database, countryId: number): Promise<
     db
       .prepare(
         `UPDATE country_state
-            SET treasury = treasury + ?, stability_bp = ?, satisfaction_bp = ?, fx_bp = ?, inflation_bp = ?,
-                last_settled_at = ?, updated_at = ?
+            SET treasury = treasury + ?, stability_bp = ?, satisfaction_bp = ?, economic_output = ?, deficit_days = ?,
+                war_exhaustion_bp = ?, last_settled_at = ?, updated_at = ?
           WHERE country_id = ? AND last_settled_at = ?`,
       )
-      .bind(treasuryDelta, stability, satisfaction, newFx, inflation, newLast, newLast, countryId, ctx.state.last_settled_at),
+      .bind(treasuryDelta, stability, satisfaction, newOutput, deficitDays, newExhaustion, newLast, newLast, countryId, ctx.state.last_settled_at),
   ];
 
   for (const d of deltas) {
@@ -256,6 +249,9 @@ export async function settleCountry(db: D1Database, countryId: number): Promise<
 
   const [first] = await db.batch(stmts);
   const applied = Boolean(first?.meta?.changes);
+  if (applied && days >= 0.5) {
+    await adjustReadiness(db, countryId, ctx.state.treasury < 0 ? -80 : 40).catch(() => undefined);
+  }
   return { applied, flows, hours };
 }
 

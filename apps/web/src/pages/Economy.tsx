@@ -7,7 +7,7 @@ import { BUILDINGS, TECHS } from "@dominion/core";
 import { IconBolt, IconFactory, IconFlask } from "../icons";
 
 type BuildingsResp = {
-  catalogue: (typeof BUILDINGS[number] & { cost: { money: number; steel: number; rare: number; hours: number }; level: number; active: { target_level: number; complete_at: string } | null })[];
+  catalogue: (typeof BUILDINGS[number] & { cost: { money: number; steel: number; materials: number; hours: number }; level: number; active: { target_level: number; complete_at: string } | null })[];
   treasury: number;
 };
 type ResearchResp = {
@@ -73,15 +73,6 @@ export function Economy({ go, notify }: { go: (r: string) => void; notify: (m: s
     } catch (e) { notify(errorFa(e), "err"); }
     setBusy("");
   }
-  async function currency(action: string) {
-    setBusy("fx");
-    try {
-      await api("/currency", { method: "POST", body: JSON.stringify({ action }) });
-      notify(action === "support" ? "پول ملی تقویت شد." : "ارز کاهش یافت و خزانه تقویت شد.");
-      await load();
-    } catch (e) { notify(errorFa(e), "err"); }
-    setBusy("");
-  }
   async function saveTax() {
     setBusy("tax");
     try {
@@ -113,21 +104,11 @@ export function Economy({ go, notify }: { go: (r: string) => void; notify: (m: s
 
       {tab === "res" && (
         <>
-          {d.currency && (
-            <section className="card">
-              <div className="card-head"><div className="card-title">پول ملی · {d.currency.code}</div><span className="pill brass">ارزش {pct(d.currency.fxBp)}</span></div>
-              <div className="row"><div className="row-main"><div className="row-title">نرخ تبدیل</div><div className="row-sub">هر ۱ اعتبار</div></div><div className="row-val" dir="ltr">{d.currency.localPerCredit.toFixed(2)} {d.currency.code}</div></div>
-              <div className="row"><div className="row-main"><div className="row-title">تورم</div><div className="row-sub">ناشی از کسری بودجه و خستگی جنگ</div></div><div className="row-val">{pct(d.currency.inflationBp)}</div></div>
-              <div className="btn-row" style={{ marginTop: 10 }}>
-                <button className="btn sm" disabled={busy === "fx"} onClick={() => currency("support")}>تقویت پول</button>
-                <button className="btn sm ghost" disabled={busy === "fx"} onClick={() => currency("devalue")}>کاهش ارزش</button>
-              </div>
-              <p className="hint" style={{ marginTop: 6 }}>
-                تقویت: {money(d.country.gdp * 0.015)} · کاهش: +{money(d.country.gdp * 0.012)} به خزانه
-              </p>
-              <p className="hint">ارز ضعیف درآمد را کم و هزینهٔ واردات و جنگ را زیاد می‌کند.</p>
-            </section>
-          )}
+          <section className="card">
+            <div className="card-head"><div className="card-title">تولید اقتصادی</div></div>
+            <div className="row"><div className="row-main"><div className="row-title">تولید جاری</div><div className="row-sub">پایهٔ درآمد و هزینه‌های کشور</div></div><div className="row-val">{fcompact(d.state.economicOutput)}</div></div>
+            <div className="row"><div className="row-main"><div className="row-title">روزهای کسری</div><div className="row-sub">اگر هزینه از درآمد بیشتر باشد افزایش می‌یابد</div></div><div className={`row-val ${d.state.deficitDays > 0 ? "crit" : "pos"}`}>{fa(d.state.deficitDays)}</div></div>
+          </section>
           <section className="card">
             <div className="card-head"><div className="card-title">تراز انرژی</div><span className="pill">{pct(energyBalance * 100, 0)}</span></div>
             <div className="meter-row"><span>تولید {fcompact(f.energyProd)}</span><span>مصرف {fcompact(f.energyDemand)}</span></div>
@@ -177,7 +158,7 @@ export function Economy({ go, notify }: { go: (r: string) => void; notify: (m: s
               </div>
               <div className="three" style={{ marginTop: 10 }}>
                 <div className="kpi"><div className="k">هزینه</div><div className="v" style={{ fontSize: 13 }}>{money(item.cost.money)}</div></div>
-                <div className="kpi"><div className="k">فولاد</div><div className="v" style={{ fontSize: 13 }}>{units(item.cost.steel * 1000)}</div></div>
+                <div className="kpi"><div className="k">فولاد / مواد</div><div className="v" style={{ fontSize: 13 }}>{units(item.cost.steel * 1000)} / {units(item.cost.materials * 1000)}</div></div>
                 <div className="kpi"><div className="k">زمان</div><div className="v" style={{ fontSize: 13 }}>{fnum(item.cost.hours)} ساعت</div></div>
               </div>
               <button

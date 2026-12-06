@@ -1,3 +1,5 @@
+> **Implementation note (2026-12-07):** the shipped D1 schema has ~38 tables and uses SQLite dialect; this document describes the larger MySQL target. The economy simplification migration (`0008`) is the current source of truth for FX removal/output/materials.
+
 # DATABASE DESIGN — WORLD WAR III: DOMINION
 
 Target: **MySQL 8.4 LTS** (InnoDB). MariaDB is *not* a target for production; it is tolerated only

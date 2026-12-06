@@ -82,8 +82,7 @@ export function Dashboard({ go }: { go: (r: string) => void }) {
         <div className="hero-stats">
           <div><span>درآمد روزانه</span><b className="pos">{fcompact(flows.revenue)}</b></div>
           <div><span>هزینه روزانه</span><b className="crit">{fcompact(flows.costs)}</b></div>
-          <div><span>تولید ناخالص</span><b>{fcompact(country.gdp)}</b></div>
-          {data.currency && <div><span>ارزش پول ملی</span><b>{pct(data.currency.fxBp)}</b></div>}
+          <div><span>تولید اقتصادی</span><b>{fcompact(state.economicOutput)}</b></div>
         </div>
         <div className="hint" style={{ marginTop: 6 }}>واحد پول: اعتبار</div>
 

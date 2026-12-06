@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { deriveAuthKey, newTotpSecret } from "@dominion/core";
+import { deriveAuthKey } from "@dominion/core";
 
 const ERROR_FA: Record<string, string> = {
   invalid_credentials: "نام کاربری یا گذرواژه نادرست است.",
@@ -120,8 +120,8 @@ function Login({ onDone }: { onDone: () => void }) {
     e.preventDefault();
     setBusy(true); setErr("");
     try {
-      const p = await api<{ salt: string; iterations: number; mfaRequired: boolean }>(`/auth/params?login=${encodeURIComponent(login)}`);
-      if (p.mfaRequired && totp.length !== 6) {
+      const p = await api<{ salt: string; iterations: number; mfaRequired: boolean; mfaEnrolled: boolean }>(`/auth/params?login=${encodeURIComponent(login)}`);
+      if (p.mfaRequired && p.mfaEnrolled && totp.length !== 6) {
         setNeedMfa(true);
         setErr("کد ۶ رقمی برنامهٔ Authenticator را وارد کنید.");
         setBusy(false);
@@ -162,8 +162,6 @@ function Setup({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [enableMfa, setEnableMfa] = useState(false);
-  const [secret] = useState(() => newTotpSecret());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -177,13 +175,11 @@ function Setup({ onDone }: { onDone: () => void }) {
       const authKey = await deriveAuthKey(password, p.salt, p.iterations);
       await api("/setup", {
         method: "POST",
-        body: JSON.stringify({ token, email, username: username || undefined, displayName: name, salt: p.salt, iterations: p.iterations, authKey, totpSecret: secret, mfaRequired: enableMfa }),
+        body: JSON.stringify({ token, email, username: username || undefined, displayName: name, salt: p.salt, iterations: p.iterations, authKey }),
       });
       onDone();
     } catch (e: any) { setErr(e.message); setBusy(false); }
   }
-
-  const uri = `otpauth://totp/DOMINION:${encodeURIComponent(email || "admin")}?secret=${secret}&issuer=DOMINION&algorithm=SHA1&digits=6&period=30`;
 
   return (
     <AuthShell>
@@ -198,14 +194,46 @@ function Setup({ onDone }: { onDone: () => void }) {
         <div className="field"><label>نام نمایشی</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="field"><label>گذرواژه (حداقل ۱۲ کاراکتر)</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></div>
         <div className="field"><label>تکرار گذرواژه</label><input className="input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" /></div>
-        <label className="row" style={{ cursor: "pointer" }}>
-          <Switch on={enableMfa} onClick={() => setEnableMfa(!enableMfa)} />
-          <div className="row-main"><div className="row-title">ورود دومرحله‌ای (TOTP)</div><div className="row-sub">توصیه‌شده؛ بعداً از بخش امنیت هم قابل فعال‌سازی است.</div></div>
-        </label>
-        {enableMfa && <div style={{ marginTop: 8 }}><div className="hint">کلید را در Authenticator ثبت کنید:</div><div className="input" style={{ direction: "ltr", fontSize: 12, wordBreak: "break-all" }}>{secret}</div><div className="hint" style={{ direction: "ltr", wordBreak: "break-all", marginTop: 4 }}>{uri}</div></div>}
+        <p className="hint" style={{ marginTop: 4 }}>پس از ساخت، در اولین ورود کلید دومرحله‌ای را ثبت می‌کنید.</p>
         {err && <div className="hint" style={{ color: "var(--crimson)", marginTop: 6 }}>{err}</div>}
         <button className="btn primary" style={{ width: "100%", marginTop: 12 }} disabled={busy}>{busy ? "در حال ساخت…" : "ساخت مدیر"}</button>
       </form>
+    </AuthShell>
+  );
+}
+
+function MfaSetup({ onDone, onLogout }: { onDone: () => void; onLogout: () => void }) {
+  const [data, setData] = useState<{ secret: string; uri: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ secret: string; uri: string }>("/auth/mfa/init", { method: "POST", body: "{}" })
+      .then(setData)
+      .catch((e) => setErr(String(e.message)));
+  }, []);
+  async function confirm() {
+    setBusy(true); setErr("");
+    try {
+      await api("/auth/mfa/confirm", { method: "POST", body: JSON.stringify({ code }) });
+      onDone();
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  }
+  return (
+    <AuthShell>
+      <h1 style={{ fontSize: 18, marginBottom: 4 }}>فعال‌سازی ورود دومرحله‌ای</h1>
+      <p className="hint" style={{ marginBottom: 12 }}>برای ورود به کنسول، این کلید را در Authenticator ثبت کنید. این مرحله اجباری است.</p>
+      {err && !data && <div className="hint bad">{err}</div>}
+      {data && (
+        <>
+          <div className="hint">کلید:</div>
+          <div className="input" style={{ direction: "ltr", fontSize: 12, wordBreak: "break-all" }}>{data.secret}</div>
+          <div className="hint" style={{ direction: "ltr", wordBreak: "break-all", marginTop: 6 }}>{data.uri}</div>
+          <div className="field" style={{ marginTop: 10 }}><label>کد ۶ رقمی</label><input className="input" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} dir="ltr" inputMode="numeric" /></div>
+          <button className="btn primary" style={{ width: "100%" }} disabled={busy || code.length !== 6} onClick={confirm}>{busy ? "…" : "تأیید و ادامه"}</button>
+        </>
+      )}
+      <button className="btn sm ghost" style={{ width: "100%", marginTop: 8 }} onClick={onLogout}>خروج</button>
     </AuthShell>
   );
 }
@@ -411,13 +439,13 @@ function Countries({ toast }: { toast: (m: string, t?: "ok" | "err") => void }) 
       </Card>
       <div className="table-wrap">
         <table className="tbl">
-          <thead><tr><th>کشور</th><th>فرمانده</th><th>GDP</th><th>خزانه</th><th>پایداری</th></tr></thead>
+          <thead><tr><th>کشور</th><th>فرمانده</th><th>تولید</th><th>خزانه</th><th>پایداری</th></tr></thead>
           <tbody>
             {list.map((c) => (
               <tr key={c.id} onClick={() => setSel(c.id)}>
                 <td>{c.name_fa} <span className="hint">{c.iso2}</span></td>
                 <td dir="ltr">{c.owner ?? "—"}</td>
-                <td className="num">{(c.gdp / 1e9).toFixed(0)}B</td>
+                <td className="num">{((c.economic_output ?? c.gdp) / 1e9).toFixed(0)}B</td>
                 <td className="num">{c.treasury == null ? "—" : (c.treasury / 1e9).toFixed(2) + " میلیارد"}</td>
                 <td className="num">{c.stability_bp == null ? "—" : (c.stability_bp / 100).toFixed(0) + "%"}</td>
               </tr>
@@ -432,7 +460,19 @@ function Countries({ toast }: { toast: (m: string, t?: "ok" | "err") => void }) 
 }
 
 function CountryDrawer({ id, onClose }: { id: number; onClose: () => void }) {
-  const { data, error } = useAsync<any>(() => api(`/countries/${id}`), [id]);
+  const { data, error, reload } = useAsync<any>(() => api(`/countries/${id}`), [id]);
+  const [amount, setAmount] = useState("");
+  const [direction, setDirection] = useState("credit");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function adjust() {
+    const n = Number(amount);
+    if (!Number.isInteger(n) || n <= 0 || reason.trim().length < 5) return;
+    setBusy(true);
+    try { await api(`/countries/${id}/adjust`, { method: "POST", body: JSON.stringify({ direction, amount: n, reason }) }); setAmount(""); setReason(""); await reload(); }
+    catch (e: any) { alert(e.message); }
+    setBusy(false);
+  }
   return (
     <Drawer title={data?.country?.name_fa ?? "کشور"} sub={data?.country?.owner ? `فرمانده: ${data.country.owner}` : "بدون فرمانده"} onClose={onClose}>
       {error && <div className="hint bad">{error}</div>}
@@ -443,13 +483,21 @@ function CountryDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             <div className="kpi"><div className="k">GDP</div><div className="v" style={{ fontSize: 18 }}>{(data.country.gdp / 1e9).toFixed(0)}B</div></div>
             <div className="kpi"><div className="k">خزانه</div><div className="v" style={{ fontSize: 18 }}>{data.state ? (data.state.treasury / 1e9).toFixed(2) + " میلیارد" : "—"}</div></div>
             <div className="kpi"><div className="k">ارتش</div><div className="v" style={{ fontSize: 18 }}>{data.army.qty}</div><div className="d">آمادگی {Math.round(data.army.readiness / 100)}%</div></div>
-            <div className="kpi"><div className="k">ارزش پول ملی</div><div className="v" style={{ fontSize: 18 }}>{data.state ? ((data.state.fx_bp ?? 10000) / 100).toFixed(0) + "%" : "—"}</div></div>
+            <div className="kpi"><div className="k">تولید اقتصادی</div><div className="v" style={{ fontSize: 18 }}>{data.state?.economic_output ? (data.state.economic_output / 1e9).toFixed(0) + "B" : "—"}</div></div>
           </div>
           <h3 style={{ marginTop: 14 }}>مناطق</h3>
           {data.regions.map((r: any) => (
             <div className="row" key={r.name_fa}><div className="row-main"><div className="row-title">{r.name_fa}</div><div className="row-sub">{r.kind}</div></div><Badge tone={r.occupier_country_id ? "bad" : "ok"}>{r.occupier_country_id ? "اشغال" : "کنترل"}</Badge></div>
           ))}
-          <p className="hint" style={{ marginTop: 10 }}>این نما فقط خواندنی است؛ تغییر مستقیم اقتصاد کشور از مسیر دفتر مالی انجام می‌شود.</p>
+          <div className="card" style={{ marginTop: 12, padding: 12 }}>
+            <h3 style={{ marginBottom: 6 }}>اصلاح اقتصادی (ثبت در دفتر مالی)</h3>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <select className="input" value={direction} onChange={(e) => setDirection(e.target.value)}><option value="credit">افزایش</option><option value="debit">کاهش</option></select>
+              <input className="input" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="مبلغ (اعتبار)" dir="ltr" inputMode="numeric" />
+            </div>
+            <div className="field" style={{ marginTop: 8 }}><label>دلیل</label><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="دلیل اصلاح…" /></div>
+            <button className="btn sm" disabled={busy || Number(amount) <= 0 || reason.trim().length < 5} onClick={adjust}>ثبت اصلاح</button>
+          </div>
         </>
       )}
     </Drawer>
@@ -687,12 +735,22 @@ function Config({ toast }: { toast: (m: string, t?: "ok" | "err") => void }) {
 
 function Audit() {
   const [q, setQ] = useState("");
+  const [verify, setVerify] = useState<any>(null);
   const { data, error } = useAsync<{ audit: any[] }>(() => api("/audit"), []);
+  async function checkChain() {
+    try { setVerify(await api("/audit/verify")); } catch (e: any) { alert(e.message); }
+  }
   const rows = (data?.audit ?? []).filter((a) => !q || a.action.includes(q) || a.email.includes(q) || a.target.includes(q));
   if (error) return <div className="hint bad">{error}</div>;
   return (
     <div className="stack">
-      <Card><input className="input" style={{ maxWidth: 340 }} placeholder="فیلتر بر اساس اقدام، مدیر یا هدف…" value={q} onChange={(e) => setQ(e.target.value)} /></Card>
+      <Card>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <input className="input" style={{ maxWidth: 340 }} placeholder="فیلتر بر اساس اقدام، مدیر یا هدف…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn sm" onClick={checkChain}>بازبینی زنجیره</button>
+          {verify && <Badge tone={verify.ok ? "ok" : "bad"}>{verify.ok ? `سالم (${verify.checked})` : `${verify.broken} ناسازگاری`}</Badge>}
+        </div>
+      </Card>
       <div className="table-wrap">
         <table className="tbl">
           <thead><tr><th>#</th><th>مدیر</th><th>اقدام</th><th>هدف</th><th>دلیل</th><th>زمان</th></tr></thead>
@@ -783,6 +841,7 @@ export function App() {
   const [mode, setMode] = useState<"loading" | "setup" | "login" | "app">("loading");
   const [page, setPage] = useState("overview");
   const [admin, setAdmin] = useState<any>(null);
+  const [mfaPending, setMfaPending] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
 
@@ -791,13 +850,14 @@ export function App() {
   const boot = useCallback(async () => {
     try {
       const [me, status] = await Promise.all([
-        api<{ admin: any; csrf?: string }>("/me"),
+        api<{ admin: any; csrf?: string; mfaPending?: boolean }>("/me"),
         api<{ needsSetup: boolean }>("/setup/status"),
       ]);
       if (status.needsSetup) { setMode("setup"); return; }
       if (!me.admin) { setMode("login"); return; }
       setCsrf(me.csrf);
       setAdmin(me.admin);
+      setMfaPending(Boolean(me.mfaPending));
       setMode("app");
     } catch {
       setMode("login");
@@ -809,6 +869,8 @@ export function App() {
   if (mode === "loading") return <div className="center"><p className="hint">در حال بارگذاری…</p></div>;
   if (mode === "setup") return <Setup onDone={() => setNonce((n) => n + 1)} />;
   if (mode === "login") return <Login onDone={() => setNonce((n) => n + 1)} />;
+
+  if (mfaPending) return <MfaSetup onDone={() => { setMfaPending(false); setNonce((n) => n + 1); }} onLogout={async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); setNonce((n) => n + 1); }} />;
 
   return (
     <>

@@ -1,3 +1,5 @@
+> **Implementation note (2026-12-07):** the shipped deployment is Cloudflare D1 + Workers, with no MySQL/Hyperdrive/Queues/Durable Objects/WebSocket yet. The VPS adapter (`apps/node-server`) does not exist. This document describes the target architecture; see `FREE_TIER_ARCHITECTURE.md` for the shipped one.
+
 # ARCHITECTURE — WORLD WAR III: DOMINION
 
 ## 1. Goals and constraints

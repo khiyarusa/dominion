@@ -28,7 +28,6 @@ const base = {
   profile,
   taxBp: 1800,
   satisfactionBp: 6000,
-  debt: 0,
   buildingLevels: 0,
   mods: { ...ZERO_MODS },
 };
@@ -112,8 +111,13 @@ describe("battle math", () => {
 });
 
 describe("constants", () => {
-  it("keeps catch-up bounded and debt cost sane", () => {
+  it("keeps catch-up bounded", () => {
     expect(ECON.maxCatchupHours).toBeLessThanOrEqual(72);
-    expect(ECON.debtDailyBp).toBeLessThan(200);
+  });
+
+  it("prices industrial materials once, not two near-identical resources", () => {
+    const c = unitCost(UNITS[1]!, profile, 500_000_000_000, 1);
+    expect(c.materials).toBeGreaterThan(0);
+    expect(c.steel).toBeGreaterThan(0);
   });
 });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BUILDINGS, TECHS } from "./game.js";
 
-const resourceEnum = z.enum(["oil", "energy", "food", "steel", "aluminium", "rare_minerals"]);
+const resourceEnum = z.enum(["oil", "energy", "food", "steel", "materials"]);
 const buildingEnum = z.enum(BUILDINGS.map((b) => b.key) as [string, ...string[]]);
 const techEnum = z.enum(TECHS.map((t) => t.key) as [string, ...string[]]);
 

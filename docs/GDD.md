@@ -1,3 +1,5 @@
+> **Implementation note (2026-12-07):** active FX, debt interest and the 14/48/12 catalogue are not shipped. The live build uses one credit, economic output growth, 5 resources (materials merged), 6 buildings, 6 technologies and 5 unit roles. See `ECONOMY_MODEL.md` and `RELEASE_2026-12-07-ECONOMY.md`. The text below is the target design, not all of it is implemented.
+
 # GAME DESIGN DOCUMENT — WORLD WAR III: DOMINION
 
 Version 1.0 (discovery). All numbers are **defaults in the configuration registry**, not constants

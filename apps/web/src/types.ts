@@ -24,7 +24,7 @@ export interface Flows {
   energyProd: number; energyDemand: number; energyNet: number;
   foodProd: number; foodDemand: number; foodNet: number;
   oilProd: number; oilDemand: number; oilNet: number;
-  steelProd: number; aluProd: number; rareProd: number;
+  steelProd: number; materialsProd: number;
   industryFactor: number; revenue: number; costs: number; net: number; compliance: number;
 }
 
@@ -34,7 +34,7 @@ export interface ResourceLine {
 
 export interface DashboardData {
   country: { id: number; code: string; iso2: string; nameFa: string; nameEn: string; continent: string; population: number; gdp: number };
-  state: { treasury: number; debt: number; stabilityBp: number; satisfactionBp: number; taxBp: number; lastSettledAt: string };
+  state: { treasury: number; economicOutput: number; deficitDays: number; stabilityBp: number; satisfactionBp: number; taxBp: number; lastSettledAt: string };
   flows: Flows;
   resources: ResourceLine[];
   orders: { id: number; key: string; target_level: number; complete_at: string; cost_money: number }[];
@@ -45,7 +45,7 @@ export interface DashboardData {
   techs: string[];
   buildings: { key: string; level: number }[];
   onboarding?: { built: boolean; army: boolean; traded: boolean; researched: boolean };
-  currency?: { code: string; fxBp: number; inflationBp: number; localPerCredit: number };
+  economy?: { output: number; deficitDays: number };
 }
 
 export interface BookData {
@@ -57,7 +57,6 @@ export interface BookData {
   balances: { resource: string; amount: number }[];
   feeBp: number;
   treasury: number;
-  currency: { code: string; fxBp: number; localPerCredit: number };
 }
 export interface OrderRow {
   id: number; country_id: number; side: "buy" | "sell"; price: number; quantity: number; filled: number; country_name?: string;

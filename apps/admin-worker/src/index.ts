@@ -26,7 +26,7 @@ interface Env {
   ADMIN_BOOTSTRAP_TOKEN?: string;
 }
 
-type Admin = { id: number; email: string; username: string | null; display_name: string; role: string; status: string; totp_secret: string; mfa_required: number; totp_pending: string | null };
+type Admin = { id: number; email: string; username: string | null; display_name: string; role: string; status: string; totp_secret: string; mfa_required: number; mfa_confirmed: number; totp_pending: string | null };
 
 const app = new Hono<{ Bindings: Env }>();
 const now = () => new Date().toISOString();
@@ -54,14 +54,14 @@ async function all<T>(db: D1Database, sql: string, ...args: unknown[]) {
   return (await db.prepare(sql).bind(...args).all<T>()).results ?? [];
 }
 
-async function adminSession(c: any): Promise<{ admin: Admin; csrf: string } | null> {
+async function adminSession(c: any): Promise<{ admin: Admin; csrf: string; mfaOk: boolean; sessionId: string } | null> {
   const token = getCookie(c, adminCookie(c.req.url)) ?? getCookie(c, "dmn_admin");
   if (!token) return null;
   const id = await sessionId(token);
-  const row = await one<Admin & { csrf: string; expires_at: string }>(
+  const row = await one<Admin & { csrf: string; expires_at: string; mfa_ok: number }>(
     c.env.DB,
     `SELECT a.id, a.email, a.username, a.display_name, a.role, a.status, a.totp_secret,
-            a.mfa_required, a.totp_pending, s.csrf, s.expires_at
+            a.mfa_required, a.mfa_confirmed, a.totp_pending, s.csrf, s.expires_at, s.mfa_ok
        FROM admin_sessions s JOIN admin_users a ON a.id = s.admin_id WHERE s.id = ?`,
     id,
   );
@@ -71,21 +71,50 @@ async function adminSession(c: any): Promise<{ admin: Admin; csrf: string } | nu
     return null;
   }
   if (row.status !== "active") return null;
-  return { admin: row, csrf: row.csrf };
+  return { admin: row, csrf: row.csrf, mfaOk: row.mfa_ok === 1, sessionId: id };
 }
 
-async function requireAdmin(c: any) {
+const ROLE_PERMISSIONS: Record<string, string[]> = {
+  super_admin: ["*"],
+  game_director: ["world.write", "users.write", "events.write", "config.write", "moderation.write"],
+  economy: ["config.write", "users.read"],
+  military: ["world.write", "config.write"],
+  diplomacy: ["config.write", "events.write"],
+  moderator: ["moderation.write", "users.read"],
+  support: ["users.read"],
+  analyst: ["users.read", "audit.read"],
+  tech: ["ops.write", "audit.read"],
+};
+
+function can(admin: Admin, permission?: string): boolean {
+  if (!permission) return true;
+  const perms = ROLE_PERMISSIONS[admin.role] ?? [];
+  return perms.includes("*") || perms.includes(permission);
+}
+
+async function requireAdmin(c: any, allowPending = false, permission?: string) {
   const s = await adminSession(c);
   if (!s) throw new HTTPException(401, { message: "unauthenticated" });
+  if (!allowPending && !s.mfaOk) throw new HTTPException(403, { message: "mfa_pending" });
+  if (!can(s.admin, permission)) throw new HTTPException(403, { message: "forbidden" });
   const csrf = c.req.header("x-csrf") ?? "";
   if (c.req.method !== "GET" && !safeEqualHex(csrf, s.csrf)) throw new HTTPException(403, { message: "csrf_failed" });
   return s;
 }
 
+function auditRowHash(prev: string, adminId: number, action: string, target: string, detailJson: string, reason: string, stamp: string) {
+  return sha256Hex(`${prev}|${adminId}|${action}|${target}|${detailJson}|${reason}|${stamp}`);
+}
+
 async function audit(db: D1Database, adminId: number, action: string, target: string, detail: unknown, reason: string) {
+  const detailJson = JSON.stringify(detail);
+  const stamp = now();
+  const last = await one<{ row_hash: string }>(db, "SELECT row_hash FROM admin_audit WHERE row_hash IS NOT NULL ORDER BY id DESC LIMIT 1");
+  const prev = last?.row_hash ?? "";
+  const rowHash = await auditRowHash(prev, adminId, action, target, detailJson, reason, stamp);
   await db
-    .prepare("INSERT INTO admin_audit (admin_id, action, target, detail_json, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(adminId, action, target, JSON.stringify(detail), reason, now())
+    .prepare("INSERT INTO admin_audit (admin_id, action, target, detail_json, reason, created_at, prev_hash, row_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(adminId, action, target, detailJson, reason, stamp, prev || null, rowHash)
     .run();
 }
 
@@ -104,7 +133,7 @@ const setupSchema = z.object({
   salt: z.string().regex(/^[0-9a-f]{32}$/),
   iterations: z.number().int().min(100_000).max(1_200_000),
   authKey: z.string().regex(/^[0-9a-f]{64}$/),
-  totpSecret: z.string().min(16).max(64),
+  totpSecret: z.string().min(16).max(64).optional(),
   mfaRequired: z.boolean().optional(),
 });
 
@@ -116,15 +145,15 @@ app.post("/api/setup", async (c) => {
   if (!parsed.success) return fail(c, "invalid_input", 400);
   if (!safeEqualHex(parsed.data.token, c.env.ADMIN_BOOTSTRAP_TOKEN)) return fail(c, "invalid_token", 403);
   const authHash = await hmacHex(c.env.AUTH_PEPPER, `${parsed.data.salt}:${parsed.data.authKey}`);
-  const wrapped = await aesEncrypt(c.env.ADMIN_TOTP_KEY, parsed.data.totpSecret);
+  const wrapped = await aesEncrypt(c.env.ADMIN_TOTP_KEY, parsed.data.totpSecret ?? "");
   const username = (parsed.data.username ?? parsed.data.email.split("@")[0] ?? "admin").toLowerCase();
   await c.env.DB.prepare(
-    `INSERT INTO admin_users (email, username, display_name, auth_hash, salt, kdf_iterations, role, totp_secret, mfa_required, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'super_admin', ?, ?, ?)`,
+    `INSERT INTO admin_users (email, username, display_name, auth_hash, salt, kdf_iterations, role, totp_secret, mfa_required, mfa_confirmed, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'super_admin', ?, 1, 0, ?)`,
   )
-    .bind(parsed.data.email.toLowerCase(), username, parsed.data.displayName, authHash, parsed.data.salt, parsed.data.iterations, wrapped, parsed.data.mfaRequired === false ? 0 : 1, now())
+    .bind(parsed.data.email.toLowerCase(), username, parsed.data.displayName, authHash, parsed.data.salt, parsed.data.iterations, wrapped, now())
     .run();
-  return ok(c, { created: true }, 201);
+  return ok(c, { created: true, mfaPending: true }, 201);
 });
 
 /* ------------------------------------------------------------------ auth */
@@ -132,15 +161,15 @@ app.post("/api/setup", async (c) => {
 app.get("/api/auth/params", async (c) => {
   const login = ((c.req.query("login") ?? c.req.query("email") ?? "") as string).trim().toLowerCase();
   const row = login
-    ? await one<{ salt: string; kdf_iterations: number; mfa_required: number }>(
+    ? await one<{ salt: string; kdf_iterations: number; mfa_required: number; mfa_confirmed: number }>(
         c.env.DB,
-        "SELECT salt, kdf_iterations, mfa_required FROM admin_users WHERE email = ? OR username = ?",
+        "SELECT salt, kdf_iterations, mfa_required, mfa_confirmed FROM admin_users WHERE email = ? OR username = ?",
         login,
         login,
       )
     : null;
   const salt = row?.salt ?? (await sha256Hex(`fake-admin:${c.env.AUTH_PEPPER}:${login}`)).slice(0, 32);
-  return ok(c, { salt, iterations: row?.kdf_iterations ?? KDF_ITERATIONS, mfaRequired: row ? row.mfa_required === 1 : true });
+  return ok(c, { salt, iterations: row?.kdf_iterations ?? KDF_ITERATIONS, mfaRequired: row ? row.mfa_required === 1 : true, mfaEnrolled: row ? row.mfa_confirmed === 1 : false });
 });
 
 app.post("/api/auth/login", async (c) => {
@@ -172,23 +201,31 @@ app.post("/api/auth/login", async (c) => {
   if (!admin || admin.status !== "active") return fail(c, "invalid_credentials", 401);
   const expected = await hmacHex(c.env.AUTH_PEPPER, `${admin.salt}:${parsed.data.authKey}`);
   if (!safeEqualHex(expected, admin.auth_hash)) return fail(c, "invalid_credentials", 401);
+
+  let mfaOk = true;
+  let mfaPending = false;
   if (admin.mfa_required === 1) {
-    if (!parsed.data.totp) return fail(c, "totp_required", 401);
-    let secret = "";
-    try { secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, admin.totp_secret); } catch { return fail(c, "totp_broken", 500); }
-    if (!(await verifyTotp(secret, parsed.data.totp))) return fail(c, "totp_invalid", 401);
+    if (admin.mfa_confirmed === 1) {
+      if (!parsed.data.totp) return fail(c, "totp_required", 401);
+      let secret = "";
+      try { secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, admin.totp_secret); } catch { return fail(c, "totp_broken", 500); }
+      if (!(await verifyTotp(secret, parsed.data.totp))) return fail(c, "totp_invalid", 401);
+    } else {
+      mfaOk = false;
+      mfaPending = true;
+    }
   }
 
   const token = newSessionToken();
   const sid = await sessionId(token);
   const csrf = newCsrf();
-  await c.env.DB.prepare("INSERT INTO admin_sessions (id, admin_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(sid, admin.id, csrf, now(), new Date(Date.now() + 12 * 3600_000).toISOString())
+  await c.env.DB.prepare("INSERT INTO admin_sessions (id, admin_id, csrf, created_at, expires_at, mfa_ok) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(sid, admin.id, csrf, now(), new Date(Date.now() + 12 * 3600_000).toISOString(), mfaOk ? 1 : 0)
     .run();
   await c.env.DB.prepare("UPDATE admin_users SET last_login_at = ? WHERE id = ?").bind(now(), admin.id).run();
   await audit(c.env.DB, admin.id, "auth.login", `admin:${admin.id}`, {}, "login");
   setCookie(c, adminCookie(c.req.url), token, { httpOnly: true, secure: secure(c.req.url), sameSite: "Strict", path: "/", maxAge: 43200 });
-  return ok(c, { admin: { email: admin.email, username: admin.username, displayName: admin.display_name, role: admin.role, mfaRequired: admin.mfa_required === 1 }, csrf });
+  return ok(c, { admin: { email: admin.email, username: admin.username, displayName: admin.display_name, role: admin.role, mfaRequired: admin.mfa_required === 1 }, csrf, mfaPending });
 });
 
 app.post("/api/auth/logout", async (c) => {
@@ -205,7 +242,12 @@ app.post("/api/auth/logout", async (c) => {
 app.get("/api/me", async (c) => {
   const s = await adminSession(c);
   if (!s) return ok(c, { admin: null });
-  return ok(c, { admin: { email: s.admin.email, username: s.admin.username, displayName: s.admin.display_name, role: s.admin.role, mfaRequired: s.admin.mfa_required === 1 }, csrf: s.csrf });
+  return ok(c, {
+    admin: { email: s.admin.email, username: s.admin.username, displayName: s.admin.display_name, role: s.admin.role, mfaRequired: s.admin.mfa_required === 1 },
+    csrf: s.csrf,
+    mfaPending: !s.mfaOk,
+    mfaEnrolled: s.admin.mfa_confirmed === 1,
+  });
 });
 
 /* -------------------------------------------------------------- overview */
@@ -250,7 +292,7 @@ app.get("/api/users", async (c) => {
 });
 
 app.post("/api/users/:id/status", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "users.write");
   const body = await c.req.json().catch(() => null);
   const schema = z.object({ status: z.enum(["active", "restricted", "suspended", "banned"]), reason: z.string().min(5).max(300) });
   const parsed = schema.safeParse(body);
@@ -270,9 +312,9 @@ app.get("/api/countries", async (c) => {
   await requireAdmin(c);
   const rows = await all<{ id: number; name_fa: string; iso2: string; gdp: number; status: string; owner: string | null; treasury: number | null; stability_bp: number | null }>(
     c.env.DB,
-    `SELECT c.id, c.name_fa, c.iso2, c.gdp, c.status, u.handle AS owner, s.treasury, s.stability_bp
+    `SELECT c.id, c.name_fa, c.iso2, c.gdp, s.economic_output, c.status, u.handle AS owner, s.treasury, s.stability_bp
        FROM countries c LEFT JOIN users u ON u.id = c.owner_id LEFT JOIN country_state s ON s.country_id = c.id
-      WHERE c.status = 'owned' ORDER BY c.gdp DESC LIMIT 200`,
+      WHERE c.status = 'owned' ORDER BY s.economic_output DESC LIMIT 200`,
   );
   return ok(c, { countries: rows });
 });
@@ -290,7 +332,7 @@ const NUM_LIMITS: Record<string, [number, number]> = {
 };
 
 app.post("/api/config", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "config.write");
   const body = await c.req.json().catch(() => null);
   const schema = z.object({ key: z.string().min(3).max(96), value: z.number().int(), reason: z.string().min(5).max(300) });
   const parsed = schema.safeParse(body);
@@ -330,7 +372,7 @@ app.get("/api/world", async (c) => {
 });
 
 app.post("/api/world/pause", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "world.write");
   const body = await c.req.json().catch(() => null);
   const schema = z.object({
     scope: z.enum(["all", "military", "market", "diplomacy"]),
@@ -422,7 +464,7 @@ app.get("/api/analytics", async (c) => {
 });
 
 app.post("/api/announce", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "events.write");
   const body = await c.req.json().catch(() => null);
   const schema = z.object({ title: z.string().min(3).max(80), body: z.string().min(3).max(600), audience: z.enum(["all", "owned"]) });
   const parsed = schema.safeParse(body);
@@ -474,7 +516,7 @@ app.get("/api/users/:id", async (c) => {
 });
 
 app.post("/api/users/:id/sessions/revoke", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "users.write");
   const id = Number(c.req.param("id"));
   await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
   await audit(c.env.DB, s.admin.id, "user.sessions_revoke", `user:${id}`, {}, "revoke sessions");
@@ -491,6 +533,30 @@ app.get("/api/countries/:id", async (c) => {
   const units = await one<{ qty: number; readiness: number }>(c.env.DB, "SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(AVG(readiness_bp),0) AS readiness FROM military_units WHERE country_id = ?", id);
   const buildings = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM buildings WHERE country_id = ? AND level > 0", id);
   return ok(c, { country, state: state ?? null, regions, army: units ?? { qty: 0, readiness: 0 }, buildings: buildings?.n ?? 0 });
+});
+
+app.post("/api/countries/:id/adjust", async (c) => {
+  const s = await requireAdmin(c, false, "config.write");
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    direction: z.enum(["credit", "debit"]),
+    amount: z.number().int().positive().max(1_000_000_000_000),
+    reason: z.string().min(5).max(300),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return fail(c, "invalid_input", 400);
+  const id = Number(c.req.param("id"));
+  const state = await one<{ treasury: number }>(c.env.DB, "SELECT treasury FROM country_state WHERE country_id = ?", id);
+  if (!state) return fail(c, "state_not_found", 404);
+  if (parsed.data.direction === "debit" && state.treasury < parsed.data.amount) return fail(c, "insufficient_funds", 400);
+  const delta = parsed.data.direction === "credit" ? parsed.data.amount : -parsed.data.amount;
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(delta, id),
+    c.env.DB.prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'admin_adjustment', ?, ?, 'admin.adjustment', ?)")
+      .bind(id, parsed.data.direction, parsed.data.amount, now()),
+  ]);
+  await audit(c.env.DB, s.admin.id, "economy.adjust", `country:${id}`, { direction: parsed.data.direction, amount: parsed.data.amount }, parsed.data.reason);
+  return ok(c, { treasury: state.treasury + delta });
 });
 
 app.get("/api/operations", async (c) => {
@@ -537,7 +603,8 @@ app.post("/api/auth/password", async (c) => {
 });
 
 app.post("/api/auth/mfa/init", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, true);
+  if (s.admin.mfa_required === 1 && s.admin.mfa_confirmed === 1) return fail(c, "mfa_already_enabled", 409);
   const secret = newTotpSecret();
   await c.env.DB.prepare("UPDATE admin_users SET totp_pending = ? WHERE id = ?")
     .bind(await aesEncrypt(c.env.ADMIN_TOTP_KEY, secret), s.admin.id)
@@ -548,22 +615,23 @@ app.post("/api/auth/mfa/init", async (c) => {
 });
 
 app.post("/api/auth/mfa/confirm", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, true);
   const body = await c.req.json().catch(() => null);
   const code = String(body?.code ?? "");
   const row = await one<{ totp_pending: string | null }>(c.env.DB, "SELECT totp_pending FROM admin_users WHERE id = ?", s.admin.id);
   if (!row?.totp_pending) return fail(c, "mfa_not_started", 409);
   const secret = await aesDecrypt(c.env.ADMIN_TOTP_KEY, row.totp_pending);
   if (!(await verifyTotp(secret, code))) return fail(c, "totp_invalid", 401);
-  await c.env.DB.prepare("UPDATE admin_users SET totp_secret = totp_pending, totp_pending = NULL, mfa_required = 1 WHERE id = ?")
-    .bind(s.admin.id)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE admin_users SET totp_secret = totp_pending, totp_pending = NULL, mfa_required = 1, mfa_confirmed = 1 WHERE id = ?").bind(s.admin.id),
+    c.env.DB.prepare("UPDATE admin_sessions SET mfa_ok = 1 WHERE id = ?").bind(s.sessionId),
+  ]);
   await audit(c.env.DB, s.admin.id, "auth.mfa_enable", `admin:${s.admin.id}`, {}, "mfa enable");
   return ok(c, { enabled: true });
 });
 
 app.post("/api/auth/mfa/disable", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false);
   const body = await c.req.json().catch(() => null);
   const code = String(body?.code ?? "");
   const row = await one<{ totp_secret: string }>(c.env.DB, "SELECT totp_secret FROM admin_users WHERE id = ?", s.admin.id);
@@ -588,7 +656,7 @@ app.get("/api/reports", async (c) => {
 });
 
 app.post("/api/reports/:id/resolve", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "moderation.write");
   const body = await c.req.json().catch(() => null);
   const schema = z.object({ action: z.enum(["resolved", "dismissed"]), note: z.string().max(300).optional() });
   const parsed = schema.safeParse(body);
@@ -614,13 +682,29 @@ app.get("/api/chat", async (c) => {
 });
 
 app.post("/api/chat/:id/delete", async (c) => {
-  const s = await requireAdmin(c);
+  const s = await requireAdmin(c, false, "moderation.write");
   const body = await c.req.json().catch(() => null);
   const reason = String(body?.reason ?? "moderation");
   const id = Number(c.req.param("id"));
   await c.env.DB.prepare("UPDATE messages SET deleted_at = ?, deleted_by = ? WHERE id = ?").bind(now(), s.admin.id, id).run();
   await audit(c.env.DB, s.admin.id, "moderation.message_delete", `message:${id}`, {}, reason);
   return ok(c, { deleted: true });
+});
+
+app.get("/api/audit/verify", async (c) => {
+  await requireAdmin(c, false, "audit.read");
+  const rows = await all<{ id: number; admin_id: number; action: string; target: string; detail_json: string; reason: string; created_at: string; prev_hash: string | null; row_hash: string }>(
+    c.env.DB,
+    "SELECT id, admin_id, action, target, detail_json, reason, created_at, prev_hash, row_hash FROM admin_audit WHERE row_hash IS NOT NULL ORDER BY id ASC LIMIT 5000",
+  );
+  let prev = "";
+  let broken = 0;
+  for (const row of rows) {
+    const expected = await auditRowHash(prev, row.admin_id, row.action, row.target ?? "", row.detail_json, row.reason, row.created_at);
+    if (expected !== row.row_hash || (row.prev_hash ?? "") !== prev) broken++;
+    prev = row.row_hash;
+  }
+  return ok(c, { checked: rows.length, broken, ok: broken === 0 });
 });
 
 app.get("/api/audit", async (c) => {

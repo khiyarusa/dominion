@@ -58,7 +58,7 @@ export function Select({ onDone }: { onDone: () => void }) {
         { fa: "انرژی", v: selected.profile.energyCap },
         { fa: "غذا", v: selected.profile.foodCap },
         { fa: "فولاد", v: selected.profile.steelCap },
-        { fa: "کمیاب", v: selected.profile.rareCap },
+        { fa: "مواد صنعتی", v: selected.profile.aluCap + selected.profile.rareCap },
       ]
     : [];
   const maxRadar = Math.max(1, ...radar.map((r) => r.v));
@@ -112,7 +112,7 @@ export function Select({ onDone }: { onDone: () => void }) {
                 <Flag iso2={c.iso2} name={c.nameFa} />
                 <div className="cc-main">
                   <div className="cc-name">{c.nameFa}</div>
-                  <div className="cc-sub">{fcompact(c.population)} نفر · {fcompact(c.gdp)} اعتبار</div>
+                  <div className="cc-sub">{fcompact(c.population)} نفر · GDP مرجع {fcompact(c.gdp)}</div>
                 </div>
                 {c.owner ? <span className="pill">تحت فرمان {c.owner}</span> : <span className="pill teal">آزاد</span>}
               </button>

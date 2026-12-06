@@ -2,7 +2,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ResourceKey } from "@dominion/core";
 import { all, iso, one, run } from "./db.js";
 
-const FEE_BP = 60;
+const DEFAULT_FEE_BP = 60;
 const MAX_MATCHES = 20;
 
 export interface OrderRow {
@@ -126,6 +126,7 @@ export async function placeOrder(
   price: number,
   quantity: number,
   idemKey: string,
+  feeBp = DEFAULT_FEE_BP,
 ): Promise<PlaceResult> {
   return withLock(db, resource, async () => {
     const now = iso(Date.now());
@@ -177,11 +178,13 @@ export async function placeOrder(
         `SELECT * FROM market_orders
           WHERE resource = ? AND side = ? AND status IN ('open','partial')
             AND price ${side === "buy" ? "<=" : ">="} ?
+            AND country_id != ?
           ORDER BY price ${side === "buy" ? "ASC" : "DESC"}, created_at ASC
           LIMIT ?`,
         resource,
         side === "buy" ? "sell" : "buy",
         price,
+        countryId,
         MAX_MATCHES,
       );
 
@@ -197,7 +200,7 @@ export async function placeOrder(
         const q = Math.min(leftNew, leftCounter);
         const makerPrice = counter.price;
         const fillCost = Math.round((makerPrice * q) / 1000);
-        const fee = Math.round((fillCost * FEE_BP) / 10000);
+        const fee = Math.round((fillCost * feeBp) / 10000);
 
         const buyOrderId = side === "buy" ? orderId : counter.id;
         const sellOrderId = side === "buy" ? counter.id : orderId;

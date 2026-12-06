@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { REGION_KINDS, STANCES, battlePower, importPremium, seededRandom } from "@dominion/core";
+import { REGION_KINDS, STANCES, battlePower, seededRandom } from "@dominion/core";
 import { all, iso, one, run, type CountryRow } from "./db.js";
 import { adjustReadiness, applyLosses, loadUnits, unitDef } from "./military.js";
 import { notifyCountry, notifyUser } from "./notify.js";
@@ -126,9 +126,9 @@ export async function launchOperation(
   }
   if (totalCommitted <= 0) throw new HTTPException(400, { message: "no_units_committed" });
 
-  const state = await one<{ treasury: number; fx_bp: number }>(db, "SELECT treasury, fx_bp FROM country_state WHERE country_id = ?", attacker.id);
+  const state = await one<{ treasury: number; economic_output: number }>(db, "SELECT treasury, economic_output FROM country_state WHERE country_id = ?", attacker.id);
   const profile = JSON.parse(attacker.profile_json) as { oilCap: number };
-  const costMoney = Math.round(attacker.gdp * 0.002 * importPremium(state?.fx_bp ?? 10000));
+  const costMoney = Math.round((state?.economic_output ?? 0) * 0.002);
   const costOil = Math.round(profile.oilCap * 0.5 * 1000);
   if (!state || state.treasury < costMoney) throw new HTTPException(400, { message: "insufficient_funds" });
   const oil = await one<{ amount: number }>(db, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'oil'", attacker.id);

@@ -34,7 +34,8 @@ import { getRegions, launchOperation, setDecision, tickDueOperations } from "./w
 import { createAlliance, createOffer, joinAlliance, leaveAlliance, listAlliances, listDiplomacy, respondOffer } from "./diplomacy.js";
 import { notifyCountry, unreadCount } from "./notify.js";
 import { isPaused } from "./pause.js";
-import { COUNTRY_BY_CODE, importPremium } from "@dominion/core";
+import { configNumber } from "./config.js";
+
 import { deleteMessage, listMessages, postMessage, reportMessage, resolveChannel } from "./chat.js";
 
 export const routes = new Hono<App>();
@@ -63,28 +64,52 @@ async function withIdempotency(c: any, endpoint: string, fn: () => Promise<{ sta
   const clientKey = c.req.header("idempotency-key");
   if (!clientKey || clientKey.length < 8) throw new HTTPException(400, { message: "idempotency_key_required" });
   const key = `${user.id}:${endpoint}:${clientKey}`;
-  const existing = await one<{ response_json: string; status_code: number }>(
+
+  // Atomic reservation: only one request can pass the INSERT.
+  const reservation = await run(
     c.env.DB,
-    "SELECT response_json, status_code FROM idempotency WHERE key = ?",
+    `INSERT OR IGNORE INTO idempotency (key, user_id, status_code, response_json, created_at, expires_at)
+     VALUES (?, ?, 0, '{}', ?, ?)`,
     key,
+    user.id,
+    now(),
+    iso(Date.now() + 7 * 86400_000),
   );
-  if (existing) return c.json(JSON.parse(existing.response_json), existing.status_code as 200);
-  const result = await fn();
+
+  if (!reservation.meta.changes) {
+    const existing = await one<{ response_json: string; status_code: number; created_at: string }>(
+      c.env.DB,
+      "SELECT response_json, status_code, created_at FROM idempotency WHERE key = ?",
+      key,
+    );
+    if (existing && existing.status_code === 0) {
+      const age = Date.now() - new Date(existing.created_at).getTime();
+      if (age < 120_000) return c.json({ ok: false, error: "request_in_progress" }, 409);
+      await run(c.env.DB, "DELETE FROM idempotency WHERE key = ? AND status_code = 0", key);
+      return c.json({ ok: false, error: "request_retry" }, 409);
+    }
+    if (existing) return c.json(JSON.parse(existing.response_json), existing.status_code as 200);
+  }
+
+  let result: { status: number; data: unknown };
+  try {
+    result = await fn();
+  } catch (err) {
+    await run(c.env.DB, "DELETE FROM idempotency WHERE key = ? AND status_code = 0", key).catch(() => undefined);
+    throw err;
+  }
   if (result.status >= 400) {
+    await run(c.env.DB, "DELETE FROM idempotency WHERE key = ? AND status_code = 0", key).catch(() => undefined);
     const err = (result.data as { error?: string })?.error ?? "command_failed";
     return c.json({ ok: false, error: err }, result.status as 400);
   }
   const body = { ok: true, data: result.data };
   await run(
     c.env.DB,
-    `INSERT OR IGNORE INTO idempotency (key, user_id, status_code, response_json, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    key,
-    user.id,
+    "UPDATE idempotency SET status_code = ?, response_json = ? WHERE key = ?",
     result.status,
     JSON.stringify(body),
-    now(),
-    iso(Date.now() + 7 * 86400_000),
+    key,
   );
   return c.json(body, result.status as 200);
 }
@@ -228,21 +253,22 @@ routes.post("/api/countries/:id/claim", async (c) => {
   const country = await one<CountryRow>(c.env.DB, "SELECT * FROM countries WHERE id = ?", id);
   if (!country) return fail(c, "not_found", 404);
   const profile = JSON.parse(country.profile_json);
-  const treasury = Math.round(country.gdp * 0.02);
+  const output = Math.round(country.gdp * 0.9);
+  const treasury = Math.round(output * 0.02);
+  const defaultTax = Math.max(500, Math.min(4500, await configNumber(c.env.DB, "economy.tax.default_bp", 1800)));
 
   const seed: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO country_state (country_id, treasury, debt, stability_bp, satisfaction_bp, tax_bp, last_settled_at, updated_at)
-       VALUES (?, ?, 0, 6000, 6000, 1800, ?, ?)`,
-    ).bind(id, treasury, now(), now()),
+      `INSERT INTO country_state (country_id, treasury, debt, stability_bp, satisfaction_bp, tax_bp, economic_output, deficit_days, last_settled_at, updated_at)
+       VALUES (?, ?, 0, 6000, 6000, ?, ?, 0, ?, ?)`,
+    ).bind(id, treasury, defaultTax, output, now(), now()),
   ];
   const stock: Record<ResourceKey, number> = {
     oil: Math.round(profile.oilCap * 20 * 1000),
     energy: Math.round(profile.energyCap * 20 * 1000),
     food: Math.round(profile.foodCap * 20 * 1000),
     steel: Math.round(profile.steelCap * 10 * 1000),
-    aluminium: Math.round(profile.aluCap * 10 * 1000),
-    rare_minerals: Math.round(profile.rareCap * 10 * 1000),
+    materials: Math.round((profile.aluCap + profile.rareCap) * 10 * 1000),
   };
   for (const r of RESOURCES) {
     seed.push(
@@ -305,7 +331,9 @@ routes.get("/api/country", async (c) => {
       population: country.population, gdp: country.gdp,
     },
     state: {
-      treasury: ctx.state.treasury, debt: ctx.state.debt,
+      treasury: ctx.state.treasury,
+      economicOutput: ctx.state.economic_output,
+      deficitDays: ctx.state.deficit_days,
       stabilityBp: ctx.state.stability_bp, satisfactionBp: ctx.state.satisfaction_bp,
       taxBp: ctx.state.tax_bp, lastSettledAt: ctx.state.last_settled_at,
     },
@@ -333,8 +361,7 @@ routes.get("/api/dashboard", async (c) => {
     energy: flows.energyNet,
     food: flows.foodNet,
     steel: flows.steelProd,
-    aluminium: flows.aluProd,
-    rare_minerals: flows.rareProd,
+    materials: flows.materialsProd,
   };
   const resources = RESOURCES.map((r) => {
     const amount = byRes.get(r.key) ?? 0;
@@ -361,8 +388,9 @@ routes.get("/api/dashboard", async (c) => {
   const owned = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM countries WHERE status = 'owned'");
   const rank = await one<{ n: number }>(
     c.env.DB,
-    "SELECT COUNT(*) + 1 AS n FROM countries WHERE status = 'owned' AND gdp > ?",
-    country.gdp,
+    `SELECT COUNT(*) + 1 AS n FROM country_state s JOIN countries c ON c.id = s.country_id
+      WHERE c.status = 'owned' AND s.economic_output > (SELECT economic_output FROM country_state WHERE country_id = ?)`,
+    country.id,
   );
   const built = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM buildings WHERE country_id = ? AND level > 0", country.id);
   const army = await one<{ n: number }>(c.env.DB, "SELECT COALESCE(SUM(quantity),0) AS n FROM military_units WHERE country_id = ?", country.id);
@@ -378,6 +406,7 @@ routes.get("/api/dashboard", async (c) => {
   if (flows.energyNet < 0) alerts.push({ severity: "critical", fa: "کمبود انرژی", hint: "صنعت با ظرفیت کاهش‌یافته کار می‌کند. نیروگاه بسازید." });
   if (flows.foodNet < 0) alerts.push({ severity: "critical", fa: "کمبود غذا", hint: "رضایت ملی در حال کاهش است." });
   if (ctx.state.treasury < 0) alerts.push({ severity: "critical", fa: "کسری خزانه", hint: "پایداری سیاسی آسیب می‌بیند." });
+  if ((ctx.state.deficit_days ?? 0) > 0) alerts.push({ severity: "warning", fa: "کسری بودجه", hint: `${ctx.state.deficit_days} روز است که هزینه‌ها از درآمد بیشتر است.` });
   if (ctx.state.stability_bp < 3000) alerts.push({ severity: "warning", fa: "پایداری شکننده", hint: "مالیات یا تأمین غذا را بازبینی کنید." });
   if (alerts.length === 0 && orders.length === 0 && !research) {
     alerts.push({ severity: "info", fa: "ظرفیت بیکار", hint: "یک پروژه ساخت یا پژوهش آغاز کنید." });
@@ -389,7 +418,9 @@ routes.get("/api/dashboard", async (c) => {
       continent: country.continent, population: country.population, gdp: country.gdp,
     },
     state: {
-      treasury: ctx.state.treasury, debt: ctx.state.debt,
+      treasury: ctx.state.treasury,
+      economicOutput: ctx.state.economic_output,
+      deficitDays: ctx.state.deficit_days,
       stabilityBp: ctx.state.stability_bp, satisfactionBp: ctx.state.satisfaction_bp,
       taxBp: ctx.state.tax_bp, lastSettledAt: ctx.state.last_settled_at,
     },
@@ -400,12 +431,7 @@ routes.get("/api/dashboard", async (c) => {
     alerts,
     news: events.map((e) => ({ id: e.id, category: e.category, template: e.template_key, payload: JSON.parse(e.payload_json), at: e.created_at })),
     world: { owned: owned?.n ?? 0, total: 196, rank: rank?.n ?? null },
-    currency: {
-      code: COUNTRY_BY_CODE.get(country.code)?.currency ?? "USD",
-      fxBp: ctx.state.fx_bp,
-      inflationBp: ctx.state.inflation_bp,
-      localPerCredit: Math.round((10000 / Math.max(1, ctx.state.fx_bp)) * 100) / 100,
-    },
+    economy: { output: ctx.state.economic_output, deficitDays: ctx.state.deficit_days },
     onboarding,
     modifiers: {
       energy: flows.energyProd,
@@ -443,7 +469,7 @@ routes.get("/api/buildings", async (c) => {
   );
   const catalogue = BUILDINGS.map((b) => ({
     ...b,
-    cost: buildingCost(b, ctx.profile, country.gdp, ctx.buildings.find((x) => x.key === b.key)?.level ?? 0, ctx.state.fx_bp),
+    cost: buildingCost(b, ctx.profile, ctx.state.economic_output, ctx.buildings.find((x) => x.key === b.key)?.level ?? 0),
     level: ctx.buildings.find((x) => x.key === b.key)?.level ?? 0,
     active: orders.find((o) => o.key === b.key) ?? null,
   }));
@@ -475,12 +501,12 @@ routes.post("/api/buildings", async (c) => {
     );
     if (active) return { status: 409, data: { error: "already_building" } };
 
-    const cost = buildingCost(def, ctx.profile, country.gdp, level, ctx.state.fx_bp);
+    const cost = buildingCost(def, ctx.profile, ctx.state.economic_output, level);
     const steel = await one<{ amount: number }>(c.env.DB, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'steel'", country.id);
-    const rare = await one<{ amount: number }>(c.env.DB, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'rare_minerals'", country.id);
+    const materials = await one<{ amount: number }>(c.env.DB, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'materials'", country.id);
     if (ctx.state.treasury < cost.money) return { status: 400, data: { error: "insufficient_funds" } };
     if ((steel?.amount ?? 0) < cost.steel) return { status: 400, data: { error: "insufficient_steel" } };
-    if ((rare?.amount ?? 0) < cost.rare) return { status: 400, data: { error: "insufficient_rare" } };
+    if ((materials?.amount ?? 0) < cost.materials) return { status: 400, data: { error: "insufficient_materials" } };
 
     const completeAt = iso(Date.now() + cost.hours * 3600_000);
     try {
@@ -489,12 +515,12 @@ routes.post("/api/buildings", async (c) => {
           .bind(cost.money, now(), country.id, cost.money),
         c.env.DB.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'steel' AND amount >= ?")
           .bind(cost.steel, country.id, cost.steel),
-        c.env.DB.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'rare_minerals' AND amount >= ?")
-          .bind(cost.rare, country.id, cost.rare),
+        c.env.DB.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'materials' AND amount >= ?")
+          .bind(cost.materials, country.id, cost.materials),
         c.env.DB.prepare(
           `INSERT INTO construction_orders (public_id, country_id, key, target_level, cost_money, cost_steel, cost_rare, started_at, complete_at, idempotency_key)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(randomHex(6), country.id, key, level + 1, cost.money, cost.steel, cost.rare, now(), completeAt, c.req.header("idempotency-key")),
+        ).bind(randomHex(6), country.id, key, level + 1, cost.money, cost.steel, cost.materials, now(), completeAt, c.req.header("idempotency-key")),
         c.env.DB.prepare(
           `INSERT INTO game_events (category, severity, actor_country_id, template_key, payload_json, created_at)
            VALUES ('construction', 1, ?, 'construction.start', ?, ?)`,
@@ -502,14 +528,14 @@ routes.post("/api/buildings", async (c) => {
       ]);
       const moneyOk = Boolean(results[0]?.meta?.changes);
       const steelOk = cost.steel === 0 || Boolean(results[1]?.meta?.changes);
-      const rareOk = cost.rare === 0 || Boolean(results[2]?.meta?.changes);
-      if (!moneyOk || !steelOk || !rareOk) {
+      const materialsOk = cost.materials === 0 || Boolean(results[2]?.meta?.changes);
+      if (!moneyOk || !steelOk || !materialsOk) {
         const refunds: D1PreparedStatement[] = [
           c.env.DB.prepare("DELETE FROM construction_orders WHERE country_id = ? AND idempotency_key = ?").bind(country.id, c.req.header("idempotency-key")),
         ];
         if (moneyOk) refunds.push(c.env.DB.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(cost.money, country.id));
         if (steelOk) refunds.push(c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'steel'").bind(cost.steel, country.id));
-        if (rareOk) refunds.push(c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'rare_minerals'").bind(cost.rare, country.id));
+        if (materialsOk) refunds.push(c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'materials'").bind(cost.materials, country.id));
         await c.env.DB.batch(refunds);
         return { status: 400, data: { error: "insufficient_resources" } };
       }
@@ -538,7 +564,7 @@ routes.get("/api/research", async (c) => {
   return ok(c, {
     active: active ? { tech: active.tech_key, completeAt: active.complete_at, startedAt: active.started_at } : null,
     unlocked: ctx.techs,
-    catalogue: TECHS.map((t) => ({ ...t, cost: techCost(t, country.gdp, ctx.state.fx_bp), unlocked: ctx.techs.includes(t.key) })),
+    catalogue: TECHS.map((t) => ({ ...t, cost: techCost(t, ctx.state.economic_output), unlocked: ctx.techs.includes(t.key) })),
     treasury: ctx.state.treasury,
   });
 });
@@ -559,7 +585,7 @@ routes.post("/api/research", async (c) => {
     if (ctx.techs.includes(def.key)) return { status: 409, data: { error: "already_unlocked" } };
     const active = await one<{ id: number }>(c.env.DB, "SELECT id FROM research_projects WHERE country_id = ? AND status = 'active'", country.id);
     if (active) return { status: 409, data: { error: "research_in_progress" } };
-    const cost = techCost(def, country.gdp, ctx.state.fx_bp);
+    const cost = techCost(def, ctx.state.economic_output);
     if (ctx.state.treasury < cost.money) return { status: 400, data: { error: "insufficient_funds" } };
     const completeAt = iso(Date.now() + cost.hours * 3600_000);
     try {
@@ -599,11 +625,8 @@ routes.get("/api/market", async (c) => {
     resource,
   );
   const balances = await all<{ resource: string; amount: number }>(c.env.DB, "SELECT resource, amount FROM country_resources WHERE country_id = ?", country.id);
-  const st = await one<{ treasury: number; fx_bp: number }>(c.env.DB, "SELECT treasury, fx_bp FROM country_state WHERE country_id = ?", country.id);
-  return ok(c, {
-    resource, book, mine, balances, feeBp: 60, treasury: st?.treasury ?? 0,
-    currency: { code: COUNTRY_BY_CODE.get(country.code)?.currency ?? "USD", fxBp: st?.fx_bp ?? 10000, localPerCredit: Math.round((10000 / Math.max(1, st?.fx_bp ?? 10000)) * 100) / 100 },
-  });
+  const st = await one<{ treasury: number }>(c.env.DB, "SELECT treasury FROM country_state WHERE country_id = ?", country.id);
+  return ok(c, { resource, book, mine, balances, feeBp: await configNumber(c.env.DB, "market.fee_bp", 60), treasury: st?.treasury ?? 0 });
 });
 
 routes.post("/api/market/orders", async (c) => {
@@ -617,7 +640,8 @@ routes.post("/api/market/orders", async (c) => {
     const { resource, side, price, quantity } = parsed.data;
     if (await isPaused(c.env.DB, "market")) return { status: 423, data: { error: "world_paused" } };
     try {
-      const result = await placeOrder(c.env.DB, country.id, resource as ResourceKey, side, price, quantity, c.req.header("idempotency-key")!);
+      const feeBp = await configNumber(c.env.DB, "market.fee_bp", 60);
+      const result = await placeOrder(c.env.DB, country.id, resource as ResourceKey, side, price, quantity, c.req.header("idempotency-key")!, feeBp);
       return { status: 201, data: result };
     } catch (e) {
       if (e instanceof HTTPException) return { status: e.status, data: { error: e.message } };
@@ -653,9 +677,9 @@ routes.get("/api/news", async (c) => {
 routes.get("/api/rankings", async (c) => {
   const rows = await all<{ id: number; name_fa: string; iso2: string; gdp: number; treasury: number; stability_bp: number }>(
     c.env.DB,
-    `SELECT c.id, c.name_fa, c.iso2, c.gdp, s.treasury, s.stability_bp
+    `SELECT c.id, c.name_fa, c.iso2, s.economic_output AS gdp, s.treasury, s.stability_bp
        FROM countries c JOIN country_state s ON s.country_id = c.id
-      WHERE c.status = 'owned' ORDER BY c.gdp DESC LIMIT 50`,
+      WHERE c.status = 'owned' ORDER BY s.economic_output DESC LIMIT 50`,
   );
   return ok(c, { rankings: rows });
 });
@@ -767,7 +791,12 @@ routes.get("/api/profile/country/:id", async (c) => {
     id,
     id,
   );
-  const rank = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) + 1 AS n FROM countries WHERE status = 'owned' AND gdp > ?", row.gdp);
+  const rank = await one<{ n: number }>(
+    c.env.DB,
+    `SELECT COUNT(*) + 1 AS n FROM country_state s JOIN countries c ON c.id = s.country_id
+      WHERE c.status = 'owned' AND s.economic_output > (SELECT economic_output FROM country_state WHERE country_id = ?)`,
+    id,
+  );
   const events = await all<{ template_key: string; payload_json: string; created_at: string }>(
     c.env.DB,
     "SELECT template_key, payload_json, created_at FROM game_events WHERE (actor_country_id = ? OR target_country_id = ?) AND visibility = 'public' ORDER BY id DESC LIMIT 8",
@@ -806,49 +835,6 @@ routes.get("/api/profile/player/:handle", async (c) => {
     country: country ? { id: country.id, nameFa: country.name_fa, iso2: country.iso2, gdp: country.gdp } : null,
     rank: rank?.n ?? null,
   });
-});
-
-routes.post("/api/currency", async (c) => {
-  const { user } = await requireUser(c);
-  const s = await loadSession(c);
-  assertCsrf(c, s!.session.csrf);
-  const country = await ownedCountry(c.env.DB, user.id);
-  if (!country) return fail(c, "no_country", 409);
-  if (await isPaused(c.env.DB)) return fail(c, "world_paused", 423);
-  const left = await rateLimit(c.env.DB, `fx:${country.id}`, 1, 43200);
-  if (left <= 0) return fail(c, "currency_cooldown", 429);
-  const body = await c.req.json().catch(() => null);
-  const action = String(body?.action ?? "");
-  const st = await one<{ treasury: number; fx_bp: number; satisfaction_bp: number }>(
-    c.env.DB,
-    "SELECT treasury, fx_bp, satisfaction_bp FROM country_state WHERE country_id = ?",
-    country.id,
-  );
-  if (!st) return fail(c, "state_missing", 500);
-  const nowIso = now();
-  if (action === "devalue") {
-    const amount = Math.round(country.gdp * 0.012);
-    const fx = Math.max(4000, st.fx_bp - 1200);
-    const inflation = Math.max(0, Math.min(10000, Math.round(((10000 - fx) / Math.max(1, fx)) * 10000)));
-    await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE country_state SET treasury = treasury + ?, fx_bp = ?, inflation_bp = ?, satisfaction_bp = MAX(0, satisfaction_bp - 350) WHERE country_id = ?").bind(amount, fx, inflation, country.id),
-      c.env.DB.prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'currency', 'credit', ?, 'currency.devalue', ?)").bind(country.id, amount, nowIso),
-      c.env.DB.prepare("INSERT INTO game_events (category, severity, actor_country_id, template_key, payload_json, created_at) VALUES ('economy', 1, ?, 'currency.devalue', ?, ?)").bind(country.id, JSON.stringify({ country: country.name_fa, fx }), nowIso),
-    ]);
-    return ok(c, { fxBp: fx, treasury: st.treasury + amount });
-  }
-  if (action === "support") {
-    const cost = Math.round(country.gdp * 0.015);
-    if (st.treasury < cost) return fail(c, "insufficient_funds", 400);
-    const fx = Math.min(14000, st.fx_bp + 800);
-    const inflation = Math.max(0, Math.min(10000, Math.round(((10000 - fx) / Math.max(1, fx)) * 10000)));
-    await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE country_state SET treasury = treasury - ?, fx_bp = ?, inflation_bp = ?, satisfaction_bp = MIN(10000, satisfaction_bp + 120) WHERE country_id = ? AND treasury >= ?").bind(cost, fx, inflation, country.id, cost),
-      c.env.DB.prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'currency', 'debit', ?, 'currency.support', ?)").bind(country.id, cost, nowIso),
-    ]);
-    return ok(c, { fxBp: fx, treasury: st.treasury - cost });
-  }
-  return fail(c, "invalid_action", 400);
 });
 
 routes.post("/api/tutorial/done", async (c) => {
@@ -898,6 +884,24 @@ routes.get("/api/world-map", async (c) => {
   });
 });
 
+routes.post("/api/internal/tick", async (c) => {
+  const secret = c.env.SCHEDULER_SECRET;
+  const given = c.req.header("x-scheduler-secret") ?? "";
+  if (!secret) return fail(c, "scheduler_disabled", 503);
+  if (!safeEqualHex(given, secret)) return fail(c, "forbidden", 403);
+  const ticks = await tickDueOperations(c.env.DB, 40);
+  const due = await all<{ country_id: number }>(
+    c.env.DB,
+    `SELECT DISTINCT country_id FROM construction_orders WHERE status = 'active' AND complete_at <= ?
+     UNION SELECT DISTINCT country_id FROM research_projects WHERE status = 'active' AND complete_at <= ?
+     LIMIT 40`,
+    now(),
+    now(),
+  );
+  for (const row of due) await completeDue(c.env.DB, row.country_id).catch(() => undefined);
+  return ok(c, { ticks, completions: due.length, at: now() });
+});
+
 routes.get("/api/health", (c) => ok(c, { status: "ok", at: now() }));
 routes.get("/api/ready", async (c) => {
   const r = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM countries");
@@ -943,15 +947,15 @@ routes.get("/api/military", async (c) => {
     country.id,
     country.id,
   );
-  const fx = (await one<{ fx_bp: number }>(c.env.DB, "SELECT fx_bp FROM country_state WHERE country_id = ?", country.id))?.fx_bp ?? 10000;
+  const st = await one<{ economic_output: number }>(c.env.DB, "SELECT economic_output FROM country_state WHERE country_id = ?", country.id);
   return ok(c, {
-    country: { id: country.id, nameFa: country.name_fa, iso2: country.iso2, gdp: country.gdp },
-    launchCost: { money: Math.round(country.gdp * 0.002 * importPremium(fx)), oil: Math.round(profile.oilCap * 0.5 * 1000) },
+    country: { id: country.id, nameFa: country.name_fa, iso2: country.iso2, gdp: country.gdp, output: st?.economic_output ?? 0 },
+    launchCost: { money: Math.round((st?.economic_output ?? 0) * 0.002), oil: Math.round(profile.oilCap * 0.5 * 1000) },
     summary,
     units: summary.units,
     catalogue: UNITS.map((u) => ({
       ...u,
-      cost: unitCost(u, profile, country.gdp, 1, fx),
+      cost: unitCost(u, profile, st?.economic_output ?? 0, 1),
     })),
     regions,
     operations: ops,
@@ -971,7 +975,7 @@ routes.post("/api/military/recruit", async (c) => {
     const batches = Number(body?.batches ?? 1);
     const profile = JSON.parse(country.profile_json);
     try {
-      const res = await recruit(c.env.DB, country, profile, type, batches, (await one<{ fx_bp: number }>(c.env.DB, "SELECT fx_bp FROM country_state WHERE country_id = ?", country.id))?.fx_bp ?? 10000);
+      const res = await recruit(c.env.DB, country, profile, type, batches);
       return { status: 201, data: res };
     } catch (e) {
       if (e instanceof HTTPException) return { status: e.status, data: { error: e.message } };

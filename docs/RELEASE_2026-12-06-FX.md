@@ -1,3 +1,6 @@
+> **SUPERSEDED (2026-12-07):** the FX model described here was removed. See `ECONOMY_MODEL.md` and
+> `RELEASE_2026-12-07-ECONOMY.md`.
+
 # RELEASE NOTE — CURRENCY, TUTORIAL, THEMES, 60-COUNTRY SIMULATION
 
 Date: 2026-12-06 (second iteration)
@@ -12,7 +15,7 @@ Date: 2026-12-06 (second iteration)
 - Two player actions (12 h cooldown): **devalue** (+1.2% GDP credits, fx −1200, satisfaction −3.5%)
   and **support** (−1.5% GDP, fx +800).
 - Market prices remain in credits; the UI shows the local equivalent. No second order book.
-- Full formulas and examples: `docs/CURRENCY_MODEL.md`.
+- Full formulas and examples: `docs/ECONOMY_MODEL.md`.
 
 ## 2. Guided tutorial
 
@@ -66,7 +69,7 @@ No NaNs, negative resources, or out-of-bounds FX were produced.
 
 ## 7. Files worth reading
 
-- `docs/CURRENCY_MODEL.md`
+- `docs/ECONOMY_MODEL.md`
 - `scripts/sim-60.ts` (reproducible simulator)
 - `apps/web/src/Tutorial.tsx`, `apps/web/src/theme.ts`, `apps/web/src/WorldMap.tsx`
 - `apps/player-worker/src/settle.ts` (FX + budget), `war.ts` (45% defence share)

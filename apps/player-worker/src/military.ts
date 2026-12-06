@@ -99,27 +99,23 @@ export async function recruit(
   profile: CountryProfile,
   type: UnitKey,
   batches: number,
-  fxBp = 10000,
 ): Promise<{ type: string; troops: number; readinessBp: number }> {
   if (!Number.isInteger(batches) || batches < 1 || batches > 20) throw new HTTPException(400, { message: "invalid_batches" });
   const def = unitDef(type);
-  const cost = unitCost(def, profile, country.gdp, batches, fxBp);
-  const state = await one<{ treasury: number }>(db, "SELECT treasury FROM country_state WHERE country_id = ?", country.id);
+  const state = await one<{ treasury: number; economic_output: number }>(db, "SELECT treasury, economic_output FROM country_state WHERE country_id = ?", country.id);
   if (!state) throw new HTTPException(500, { message: "state_missing" });
+  const cost = unitCost(def, profile, state.economic_output, batches);
   if (state.treasury < cost.money) throw new HTTPException(400, { message: "insufficient_funds" });
   const steel = await one<{ amount: number }>(db, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'steel'", country.id);
-  const alu = await one<{ amount: number }>(db, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'aluminium'", country.id);
-  const rare = await one<{ amount: number }>(db, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'rare_minerals'", country.id);
+  const materials = await one<{ amount: number }>(db, "SELECT amount FROM country_resources WHERE country_id = ? AND resource = 'materials'", country.id);
   if ((steel?.amount ?? 0) < cost.steel) throw new HTTPException(400, { message: "insufficient_steel" });
-  if ((alu?.amount ?? 0) < cost.alu) throw new HTTPException(400, { message: "insufficient_aluminium" });
-  if ((rare?.amount ?? 0) < cost.rare) throw new HTTPException(400, { message: "insufficient_rare" });
+  if ((materials?.amount ?? 0) < cost.materials) throw new HTTPException(400, { message: "insufficient_materials" });
 
   const now = iso(Date.now());
   const results = await db.batch([
     db.prepare("UPDATE country_state SET treasury = treasury - ?, updated_at = ? WHERE country_id = ? AND treasury >= ?").bind(cost.money, now, country.id, cost.money),
     db.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'steel' AND amount >= ?").bind(cost.steel, country.id, cost.steel),
-    db.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'aluminium' AND amount >= ?").bind(cost.alu, country.id, cost.alu),
-    db.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'rare_minerals' AND amount >= ?").bind(cost.rare, country.id, cost.rare),
+    db.prepare("UPDATE country_resources SET amount = amount - ? WHERE country_id = ? AND resource = 'materials' AND amount >= ?").bind(cost.materials, country.id, cost.materials),
     db.prepare(
       `INSERT INTO military_units (country_id, type, quantity, readiness_bp, experience_bp)
        VALUES (?, ?, ?, 7000, 0)
@@ -132,16 +128,14 @@ export async function recruit(
 
   const moneyOk = Boolean(results[0]?.meta?.changes);
   const steelOk = cost.steel === 0 || Boolean(results[1]?.meta?.changes);
-  const aluOk = cost.alu === 0 || Boolean(results[2]?.meta?.changes);
-  const rareOk = cost.rare === 0 || Boolean(results[3]?.meta?.changes);
-  if (!moneyOk || !steelOk || !aluOk || !rareOk) {
+  const materialsOk = cost.materials === 0 || Boolean(results[2]?.meta?.changes);
+  if (!moneyOk || !steelOk || !materialsOk) {
     const refunds: D1PreparedStatement[] = [
       db.prepare("UPDATE military_units SET quantity = MAX(0, quantity - ?) WHERE country_id = ? AND type = ?").bind(cost.troops, country.id, type),
     ];
     if (moneyOk) refunds.push(db.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(cost.money, country.id));
     if (steelOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'steel'").bind(cost.steel, country.id));
-    if (aluOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'aluminium'").bind(cost.alu, country.id));
-    if (rareOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'rare_minerals'").bind(cost.rare, country.id));
+    if (materialsOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'materials'").bind(cost.materials, country.id));
     await db.batch(refunds);
     throw new HTTPException(400, { message: "insufficient_resources" });
   }

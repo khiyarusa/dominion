@@ -1,0 +1,16 @@
+name: scheduler
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tick operations and completions
+        run: |
+          curl -fsS -X POST \
+            -H "x-scheduler-secret: ${{ secrets.SCHEDULER_SECRET }}" \
+            https://dominion-player.z-e-u-s-r2oat3.workers.dev/api/internal/tick

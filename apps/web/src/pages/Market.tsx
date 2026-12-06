@@ -73,9 +73,6 @@ export function Market({ notify }: { notify: (m: string, t?: "ok" | "err") => vo
         </div>
       </div>
 
-      {data?.currency && (
-        <div className="hint">۱ اعتبار = {fnum(data.currency.localPerCredit, 2)} {data.currency.code} · قیمت‌ها به اعتبار</div>
-      )}
       <div className="chips" style={{ flexWrap: "nowrap", overflowX: "auto" }}>
         {RESOURCES.map((r) => (
           <button key={r.key} className={`chip ${resource === r.key ? "on" : ""}`} onClick={() => setResource(r.key)}>{r.fa}</button>

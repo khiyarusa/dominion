@@ -1,3 +1,5 @@
+> **Implementation note (2026-12-07):** admin MFA is now enforced with first-login enrollment, audit is hash-chained, static RBAC permissions exist, and only a small set of config keys is live. Role editor, second-approval workflow, event builder and backup UI remain target features.
+
 # DOMINION CONTROL — ADMIN SPECIFICATION
 
 The administration platform is a first-class product, not a debug page bolted onto the game.

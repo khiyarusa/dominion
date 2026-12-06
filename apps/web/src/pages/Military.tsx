@@ -7,7 +7,7 @@ import { IconShield } from "../icons";
 interface UnitLine {
   key: string; fa: string; branchFa: string; descFa: string; quantity: number; readinessBp: number;
   attackPower: number; defensePower: number; upkeep: number;
-  cost?: { money: number; steel: number; alu: number; rare: number };
+  cost?: { money: number; steel: number; materials: number };
 }
 interface Region {
   id: number; name_fa: string; kind: string; control_bp: number; occupier_country_id: number | null;
@@ -24,7 +24,7 @@ interface MilData {
   launchCost: { money: number; oil: number };
   summary: { totalUnits: number; personnel: number; upkeep: number; readinessBp: number; attackPower: number; defensePower: number };
   units: UnitLine[];
-  catalogue: (UnitLine & { cost: { money: number; steel: number; alu: number; rare: number; troops: number } })[];
+  catalogue: (UnitLine & { cost: { money: number; steel: number; materials: number; troops: number } })[];
   regions: Region[];
   operations: Op[];
   targets: Target[];

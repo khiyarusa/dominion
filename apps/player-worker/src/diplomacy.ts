@@ -1,6 +1,5 @@
 import { HTTPException } from "hono/http-exception";
 import { iso, one, run, all, type CountryRow } from "./db.js";
-import { importPremium } from "@dominion/core";
 import { activeTreaty, endWar } from "./war.js";
 import { notifyCountry } from "./notify.js";
 
@@ -203,8 +202,8 @@ export async function createAlliance(db: D1Database, country: CountryRow, name: 
   if (exists) throw new HTTPException(409, { message: "already_in_alliance" });
   const tagTaken = await one<{ id: number }>(db, "SELECT id FROM alliances WHERE tag = ?", cleanTag);
   if (tagTaken) throw new HTTPException(409, { message: "tag_taken" });
-  const fx = (await one<{ fx_bp: number }>(db, "SELECT fx_bp FROM country_state WHERE country_id = ?", country.id))?.fx_bp ?? 10000;
-  const cost = Math.round(country.gdp * 0.001 * importPremium(fx));
+  const output = (await one<{ economic_output: number }>(db, "SELECT economic_output FROM country_state WHERE country_id = ?", country.id))?.economic_output ?? 0;
+  const cost = Math.round(output * 0.001);
   const paid = await run(db, "UPDATE country_state SET treasury = treasury - ? WHERE country_id = ? AND treasury >= ?", cost, country.id, cost);
   if (!paid.meta.changes) throw new HTTPException(400, { message: "insufficient_funds" });
   const now = iso(Date.now());
