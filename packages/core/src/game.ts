@@ -167,6 +167,8 @@ export interface EconomyInput {
   debt: number;
   buildingLevels: number;
   mods: Modifiers;
+  militaryUpkeep?: number;
+  controlFactor?: number;
 }
 
 export const ECON = {
@@ -183,7 +185,8 @@ export const ECON = {
 export function dailyFlows(i: EconomyInput): DailyFlows {
   const { profile, mods } = i;
   const all = mods.all;
-  const energyProd = profile.energyCap * mods.energy * all;
+  const control = i.controlFactor ?? 1;
+  const energyProd = profile.energyCap * mods.energy * all * control;
   const energyDemand =
     profile.energyCap * ECON.energyBaseFactor * mods.energy_demand +
     profile.steelCap * 0.02 +
@@ -191,20 +194,21 @@ export function dailyFlows(i: EconomyInput): DailyFlows {
   const energyNet = energyProd - energyDemand;
   const industryFactor = energyNet >= 0 ? 1 : clamp(1 + (energyNet / Math.max(1, energyDemand)) * 0.9, 0.35, 1);
 
-  const foodProd = profile.foodCap * mods.food * all;
+  const foodProd = profile.foodCap * mods.food * all * control;
   const foodDemand = i.population * ECON.foodPerPersonDay;
-  const oilProd = profile.oilCap * mods.oil * all;
+  const oilProd = profile.oilCap * mods.oil * all * control;
   const oilDemand = profile.oilCap * ECON.oilDemandFactor * mods.energy_demand;
-  const steelProd = profile.steelCap * mods.steel * all * industryFactor;
-  const aluProd = profile.aluCap * mods.steel * all * industryFactor;
-  const rareProd = profile.rareCap * mods.steel * all * industryFactor;
+  const steelProd = profile.steelCap * mods.steel * all * industryFactor * control;
+  const aluProd = profile.aluCap * mods.steel * all * industryFactor * control;
+  const rareProd = profile.rareCap * mods.steel * all * industryFactor * control;
 
   const compliance = clamp(0.78 + (i.satisfactionBp / 10000) * 0.22 + (mods.tax - 1), 0.55, 1.02);
   const revenue = (i.gdp * (i.taxBp / 10000) / 365) * compliance;
   const costs =
     (i.gdp * (ECON.civilPct + ECON.infraPct)) / 365 +
     i.debt * (ECON.debtDailyBp / 10000) +
-    i.gdp * ECON.buildingUpkeepPctPerLevel * i.buildingLevels;
+    i.gdp * ECON.buildingUpkeepPctPerLevel * i.buildingLevels +
+    (i.militaryUpkeep ?? 0);
 
   return {
     energyProd, energyDemand, energyNet,
@@ -234,4 +238,113 @@ export const TAX_MAX_BP = 4500;
 
 export function clampTax(bp: number) {
   return Math.round(clamp(bp, TAX_MIN_BP, TAX_MAX_BP));
+}
+
+
+/* ------------------------------------------------------------ military */
+
+export type UnitKey =
+  | "infantry"
+  | "armour"
+  | "artillery"
+  | "mech"
+  | "multirole"
+  | "interceptor"
+  | "sam"
+  | "frigate";
+
+export interface UnitDef {
+  key: UnitKey;
+  fa: string;
+  branchFa: string;
+  descFa: string;
+  attack: number;
+  defense: number;
+  moneyPctOfGdp: number;
+  steelDays: number;
+  aluDays: number;
+  rareDays: number;
+  oilPerUnitDay: number;
+  upkeepPctOfGdp: number;
+}
+
+export const UNITS: UnitDef[] = [
+  { key: "infantry", fa: "پیاده‌نظام", branchFa: "زمینی", descFa: "هسته پایدار ارتش؛ ارزان و انعطاف‌پذیر.", attack: 12, defense: 15, moneyPctOfGdp: 0.0005, steelDays: 0.15, aluDays: 0, rareDays: 0, oilPerUnitDay: 30, upkeepPctOfGdp: 0.00000018 },
+  { key: "armour", fa: "زرهی", branchFa: "زمینی", descFa: "قدرت تهاجمی بالا، نیازمند سوخت و فولاد.", attack: 40, defense: 30, moneyPctOfGdp: 0.0012, steelDays: 0.45, aluDays: 0.05, rareDays: 0.02, oilPerUnitDay: 90, upkeepPctOfGdp: 0.00000042 },
+  { key: "artillery", fa: "توپخانه", branchFa: "زمینی", descFa: "شکستن خطوط دفاعی و فرسایش مدافع.", attack: 32, defense: 18, moneyPctOfGdp: 0.0009, steelDays: 0.35, aluDays: 0.03, rareDays: 0.01, oilPerUnitDay: 60, upkeepPctOfGdp: 0.00000030 },
+  { key: "mech", fa: "پیاده مکانیزه", branchFa: "زمینی", descFa: "تحرک بالا برای بهره‌برداری از شکاف.", attack: 27, defense: 25, moneyPctOfGdp: 0.0010, steelDays: 0.30, aluDays: 0.06, rareDays: 0.02, oilPerUnitDay: 70, upkeepPctOfGdp: 0.00000032 },
+  { key: "multirole", fa: "جنگنده چندمنظوره", branchFa: "هوایی", descFa: "برتری هوایی و ضربه به پشتیبانی دشمن.", attack: 44, defense: 20, moneyPctOfGdp: 0.0016, steelDays: 0.10, aluDays: 0.38, rareDays: 0.10, oilPerUnitDay: 120, upkeepPctOfGdp: 0.00000055 },
+  { key: "interceptor", fa: "رهگیر", branchFa: "هوایی", descFa: "دفاع از آسمان کشور و اسکورت.", attack: 28, defense: 34, moneyPctOfGdp: 0.0013, steelDays: 0.08, aluDays: 0.30, rareDays: 0.08, oilPerUnitDay: 100, upkeepPctOfGdp: 0.00000045 },
+  { key: "sam", fa: "سامانه پدافند", branchFa: "پدافند", descFa: "دفاع منطقه‌ای؛ مهاجم را گران می‌کند.", attack: 10, defense: 48, moneyPctOfGdp: 0.0010, steelDays: 0.06, aluDays: 0.20, rareDays: 0.12, oilPerUnitDay: 20, upkeepPctOfGdp: 0.00000028 },
+  { key: "frigate", fa: "ناوچه", branchFa: "دریایی", descFa: "کنترل کرانه و اسکورت مسیرهای تجاری.", attack: 38, defense: 36, moneyPctOfGdp: 0.0018, steelDays: 0.30, aluDays: 0.30, rareDays: 0.08, oilPerUnitDay: 110, upkeepPctOfGdp: 0.00000060 },
+];
+
+export const UNIT_BATCH = 10;
+
+export function unitCost(def: UnitDef, profile: CountryProfile, gdp: number, batches = 1) {
+  const b = batches * UNIT_BATCH;
+  return {
+    money: Math.round(def.moneyPctOfGdp * gdp * batches),
+    steel: Math.round(def.steelDays * profile.steelCap * batches),
+    alu: Math.round(def.aluDays * profile.aluCap * batches),
+    rare: Math.round(def.rareDays * profile.rareCap * batches),
+    troops: b,
+  };
+}
+
+export function unitUpkeep(def: UnitDef, gdp: number, quantity: number) {
+  return Math.round(def.upkeepPctOfGdp * gdp * quantity);
+}
+
+/* ------------------------------------------------------------- warfare */
+
+export const REGION_KINDS: Record<string, { fa: string; defense: number; resource: ResourceKey | null; share: number }> = {
+  capital: { fa: "پایتخت", defense: 1.45, resource: null, share: 0 },
+  industrial: { fa: "هسته صنعتی", defense: 1.15, resource: "steel", share: 0.3 },
+  agri: { fa: "دشت کشاورزی", defense: 1.0, resource: "food", share: 0.3 },
+  coastal: { fa: "کرانه", defense: 1.1, resource: "oil", share: 0.2 },
+  border: { fa: "مرز", defense: 1.25, resource: null, share: 0 },
+};
+
+export const STANCES: Record<string, { fa: string; attack: number; loss: number; desc: string }> = {
+  blitz: { fa: "تهاجم سریع", attack: 1.2, loss: 1.25, desc: "کنترل سریع‌تر، تلفات بیشتر" },
+  attrition: { fa: "فرسایش", attack: 1.0, loss: 0.9, desc: "تعادل قدرت و تلفات" },
+  siege: { fa: "محاصره", attack: 0.85, loss: 0.6, desc: "کندتر، اما پایدار و کم‌هزینه" },
+};
+
+export function controlFactor(regions: { control_bp: number; occupier_country_id: number | null }[], countryId: number) {
+  if (regions.length === 0) return 1;
+  let sum = 0;
+  for (const r of regions) {
+    if (r.occupier_country_id && r.occupier_country_id !== countryId) continue;
+    sum += r.control_bp;
+  }
+  return Math.max(0.2, sum / (regions.length * 10000));
+}
+
+export function battlePower(
+  units: { attack: number; defense: number; quantity: number; readiness_bp: number }[],
+  mode: "attack" | "defense",
+  multiplier: number,
+  randomFactor: number,
+) {
+  let total = 0;
+  for (const u of units) {
+    const base = mode === "attack" ? u.attack : u.defense;
+    total += u.quantity * base * (u.readiness_bp / 10000) ** 1.5;
+  }
+  return Math.round(total * multiplier * randomFactor);
+}
+
+/** Deterministic PRNG: same operation seed always replays the same battle. */
+export function seededRandom(seed: string, tick: number, salt: number): number {
+  let h = 2166136261 ^ tick ^ (salt * 374761393);
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
 }

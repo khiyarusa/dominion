@@ -282,6 +282,42 @@ app.post("/api/config", async (c) => {
   return ok(c, { updated: true });
 });
 
+app.get("/api/world", async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const flags = await all<{ key: string; value_json: string }>(db, "SELECT key, value_json FROM config WHERE key LIKE 'world.pause%' OR key = 'world.paused'");
+  const ops = await all<any>(
+    db,
+    `SELECT o.id, o.status, o.stance, o.ticks, o.control_bp, o.next_tick_at,
+            a.name_fa AS attacker, d.name_fa AS defender, r.name_fa AS region
+       FROM operations o JOIN countries a ON a.id = o.attacker_country_id JOIN countries d ON d.id = o.defender_country_id
+       JOIN country_regions r ON r.id = o.region_id
+      WHERE o.status = 'active' ORDER BY o.id DESC LIMIT 50`,
+  );
+  const last = await one<{ day: string; n: number }>(db, "SELECT day, COUNT(*) AS n FROM budget_settlements GROUP BY day ORDER BY day DESC LIMIT 1");
+  return ok(c, { flags, operations: ops, lastSettlement: last });
+});
+
+app.post("/api/world/pause", async (c) => {
+  const s = await requireAdmin(c);
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    scope: z.enum(["all", "military", "market", "diplomacy"]),
+    paused: z.boolean(),
+    reason: z.string().min(5).max(300),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return fail(c, "invalid_input", 400);
+  const key = parsed.data.scope === "all" ? "world.paused" : `world.pause.${parsed.data.scope}`;
+  const prev = await one<{ value_json: string }>(c.env.DB, "SELECT value_json FROM config WHERE key = ?", key);
+  if (!prev) return fail(c, "unknown_key", 404);
+  await c.env.DB.prepare("UPDATE config SET value_json = ?, updated_at = ?, updated_by = ? WHERE key = ?")
+    .bind(parsed.data.paused ? "true" : "false", now(), s.admin.email, key)
+    .run();
+  await audit(c.env.DB, s.admin.id, "world.pause", `config:${key}`, { from: prev.value_json, to: parsed.data.paused }, parsed.data.reason);
+  return ok(c, { key, paused: parsed.data.paused });
+});
+
 app.get("/api/audit", async (c) => {
   await requireAdmin(c);
   const rows = await all<{ id: number; admin_id: number; action: string; target: string; detail_json: string; reason: string; created_at: string; email: string }>(

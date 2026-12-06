@@ -179,13 +179,14 @@ export function App() {
       </header>
       <div className="wrap">
         <div className="tabs">
-          {([["overview", "نمای کلی"], ["users", "کاربران"], ["countries", "کشورها"], ["config", "پیکربندی"], ["audit", "گزارش حسابرسی"]] as [string, string][]).map(([k, fa]) => (
+          {([["overview", "نمای کلی"], ["users", "کاربران"], ["countries", "کشورها"], ["world", "جهان"], ["config", "پیکربندی"], ["audit", "گزارش حسابرسی"]] as [string, string][]).map(([k, fa]) => (
             <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{fa}</button>
           ))}
         </div>
         {tab === "overview" && <OverviewTab />}
         {tab === "users" && <UsersTab />}
         {tab === "countries" && <CountriesTab />}
+        {tab === "world" && <WorldTab />}
         {tab === "config" && <ConfigTab />}
         {tab === "audit" && <AuditTab />}
       </div>
@@ -275,6 +276,56 @@ function CountriesTab() {
         </tbody>
       </table>
       {data?.countries.length === 0 && <p className="sub">هنوز کشوری تحت حاکمیت بازیکن نیست.</p>}
+    </div>
+  );
+}
+
+function WorldTab() {
+  const { data, err, reload } = useAsync<{ flags: any[]; operations: any[]; lastSettlement: any }>(() => api("/world"), []);
+  async function toggle(scope: string, paused: boolean) {
+    const reason = prompt(`${paused ? "توقف" : "ادامه"} ${scope} — دلیل (حداقل ۵ کاراکتر):`);
+    if (!reason || reason.length < 5) return;
+    try { await api("/world/pause", { method: "POST", body: JSON.stringify({ scope, paused, reason }) }); reload(); }
+    catch (e: any) { alert(e.message); }
+  }
+  if (err) return <div className="err">{err}</div>;
+  if (!data) return <p className="sub">…</p>;
+  return (
+    <div className="stack" style={{ display: "grid", gap: 12 }}>
+      <div className="card">
+        <h3>توقف زیرسیستم‌ها</h3>
+        <div className="grid g4" style={{ display: "grid", gap: 8 }}>
+          {["all", "military", "market", "diplomacy"].map((scope) => {
+            const key = scope === "all" ? "world.paused" : `world.pause.${scope}`;
+            const flag = data.flags.find((f) => f.key === key);
+            const paused = flag?.value_json === "true";
+            return (
+              <div key={scope} className="card" style={{ padding: 10 }}>
+                <div className="k">{scope === "all" ? "کل جهان" : scope}</div>
+                <div className={`pill ${paused ? "bad" : "ok"}`} style={{ marginTop: 6 }}>{paused ? "متوقف" : "فعال"}</div>
+                <button className="btn sm" style={{ marginTop: 8, width: "100%" }} onClick={() => toggle(scope, !paused)}>{paused ? "ادامه" : "توقف"}</button>
+              </div>
+            );
+          })}
+        </div>
+        <p className="hint" style={{ marginTop: 8 }}>توقف یک زیرسیستم، برنامه را متوقف نمی‌کند؛ فقط دستورهای نوشتنی آن حوزه رد می‌شوند.</p>
+        <p className="hint">آخرین تسویه روزانه: {data.lastSettlement?.day ?? "—"} ({data.lastSettlement?.n ?? 0} کشور)</p>
+      </div>
+      <div className="card">
+        <h3>عملیات فعال</h3>
+        <table className="table">
+          <thead><tr><th>#</th><th>مهاجم</th><th>مدافع</th><th>منطقه</th><th>راهبرد</th><th>کنترل</th><th>تیک</th></tr></thead>
+          <tbody>
+            {data.operations.map((o) => (
+              <tr key={o.id}>
+                <td className="num">{o.id}</td><td>{o.attacker}</td><td>{o.defender}</td><td>{o.region}</td>
+                <td>{o.stance}</td><td className="num">{o.control_bp}</td><td className="num">{o.ticks}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {data.operations.length === 0 && <p className="sub">عملیات فعالی نیست.</p>}
+      </div>
     </div>
   );
 }

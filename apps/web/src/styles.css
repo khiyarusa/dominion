@@ -105,7 +105,7 @@ img { display: block; max-width: 100%; }
 
 .bottomnav {
   position: fixed; bottom: 0; inset-inline: 0; z-index: 30;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(14, 20, 28, 0.96); backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);

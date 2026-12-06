@@ -1,6 +1,7 @@
 export interface Me {
   user: { id: string; handle: string; displayName: string; reputation: number; createdAt: string } | null;
   csrf?: string;
+  unread?: number;
   country?: { id: number; code: string; iso2: string; nameFa: string } | null;
 }
 

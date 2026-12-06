@@ -46,7 +46,7 @@ async function shots(name, width, height, dsf, routes) {
   await ctx.close();
 }
 
-await shots("player-360", 360, 760, 2, ["dashboard", "economy", "market", "world"]);
+await shots("player-360", 360, 760, 2, ["dashboard", "economy", "market", "military", "diplomacy", "world"]);
 await shots("player-390", 390, 844, 2, ["dashboard"]);
 await shots("player-1440", 1440, 900, 1, ["dashboard", "economy", "market"]);
 

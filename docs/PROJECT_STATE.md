@@ -8,8 +8,8 @@ Last updated: 2026-12-06
 - [x] Owner directive: fully free, Cloudflare-only (D1 + Workers Free)
 - [x] Stage 1 — foundation, identity, country data, command centre, economy, construction,
       research, market, news/rankings, independent admin console, deployment
-- [ ] Stage 2 — world cron + daily settlement, full catalogues, deeper economy, admin controls
-- [ ] Stage 3 — military, territory, diplomacy, alliances
+- [x] Stage 2 — ownership, economy, construction, research, market, admin economy controls
+- [x] Stage 3 — military, territory, phased war, diplomacy, alliances, notifications, admin world control
 - [ ] Stage 4 — WebSockets/presence, notifications, chat, event builder, analytics
 - [ ] Stage 5 — hardening, load, visual QA, launch
 

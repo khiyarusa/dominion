@@ -13,9 +13,9 @@ were made, and exactly how the product moves back to MySQL + paid infrastructure
 | `game.<domain>` / `admin.<domain>` | **`*.workers.dev`** (two Workers) | Account has no zone; a custom domain costs money. GitHub holds the code, Cloudflare serves the app. |
 | Server-side Argon2id | **Client-side PBKDF2 (310k) + server HMAC pepper** | 10 ms CPU cannot hash a password safely. The browser derives a 256-bit key; the Worker only HMACs it (~0.1 ms). Password never leaves the device. |
 | Email verification / reset | **Not available** | No free transactional e-mail from Cloudflare. Accounts are password-only; recovery is an operator-assisted action. Documented limitation. |
-| Queues + Durable Objects + WebSockets | **HTTP + polling (25 s)** | Keeps within free CPU/quotas and avoids a dependency that may be plan-gated. Realtime is a drop-in adapter later. |
+| Queues + Durable Objects + WebSockets | **HTTP + polling (25–30 s)** | Keeps within free CPU/quotas and avoids a dependency that may be plan-gated. Battle ticks, notifications and market updates are polled. |
 | Separate MySQL users for player/admin | **Same D1, isolated Workers** | D1 has no per-table users. Isolation is by separate Worker, origin, cookie, session table and code path; admin routes exist only in `dominion-admin`. |
-| Daily settlement cron | **Lazy accrual on read** (no cron yet) | Free plan allows 5 cron triggers, but lazy accrual is simpler and survives restarts; cron is added in Stage 2 for world-wide consistency. |
+| Cron triggers | **Lazy ticks on read** | The account already uses its 5 free cron slots in other projects. Operation ticks run when a player opens the dashboard/military page; the scheduled handler is implemented for a future paid plan. |
 
 ## 2. Data model portability
 

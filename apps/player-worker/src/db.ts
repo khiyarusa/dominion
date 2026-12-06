@@ -63,6 +63,7 @@ export interface StateRow {
   fx_bp: number;
   last_settled_at: string;
   updated_at: string;
+  war_exhaustion_bp?: number;
 }
 
 export interface SessionRow {

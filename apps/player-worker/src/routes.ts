@@ -13,6 +13,9 @@ import {
   safeEqualHex,
   sha256Hex,
   techCost,
+  unitCost,
+  UNITS,
+  type UnitKey,
   registerSchema,
   loginSchema,
   taxSchema,
@@ -24,8 +27,13 @@ import {
 } from "@dominion/core";
 import { all, iso, one, run, type CountryRow, type StateRow, type UserRow } from "./db.js";
 import { createSession, destroySession, requireUser, assertCsrf, loadSession, rateLimit, type App } from "./session.js";
-import { completeDue, flowsFor, loadGame, settleCountry } from "./settle.js";
+import { completeDue, dailySnapshot, flowsFor, loadGame, settleCountry } from "./settle.js";
 import { cancelOrder, getBook, placeOrder } from "./market.js";
+import { loadUnits, recruit, summarize } from "./military.js";
+import { getRegions, launchOperation, setDecision, tickDueOperations } from "./war.js";
+import { createAlliance, createOffer, joinAlliance, leaveAlliance, listAlliances, listDiplomacy, respondOffer } from "./diplomacy.js";
+import { notifyCountry, unreadCount } from "./notify.js";
+import { isPaused } from "./pause.js";
 
 export const routes = new Hono<App>();
 
@@ -160,6 +168,7 @@ routes.get("/api/me", async (c) => {
   return ok(c, {
     user: publicUser(s.user),
     csrf: s.session.csrf,
+    unread: await unreadCount(c.env.DB, s.user.id),
     country: country ? { id: country.id, code: country.code, iso2: country.iso2, nameFa: country.name_fa } : null,
   });
 });
@@ -196,6 +205,7 @@ routes.post("/api/countries/:id/claim", async (c) => {
   assertCsrf(c, s!.session.csrf);
   const left = await rateLimit(c.env.DB, `claim:${user.id}`, 5, 600);
   if (left <= 0) return fail(c, "rate_limited", 429);
+  if (await isPaused(c.env.DB)) return fail(c, "world_paused", 423);
 
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) return fail(c, "invalid_input", 400);
@@ -289,6 +299,7 @@ routes.get("/api/country", async (c) => {
 
 routes.get("/api/dashboard", async (c) => {
   const { country } = await requireCountry(c);
+  await tickDueOperations(c.env.DB, 5);
   await completeDue(c.env.DB, country.id);
   const res = await settleCountry(c.env.DB, country.id);
   const ctx = await loadGame(c.env.DB, country.id);
@@ -414,6 +425,7 @@ routes.post("/api/buildings", async (c) => {
     const body = await c.req.json().catch(() => null);
     const parsed = buildSchema.safeParse(body);
     if (!parsed.success) return { status: 400, data: { error: "invalid_input" } };
+    if (await isPaused(c.env.DB)) return { status: 423, data: { error: "world_paused" } };
     const key = parsed.data.building as BuildingKey;
     const def = BUILDINGS.find((b) => b.key === key);
     if (!def) return { status: 400, data: { error: "unknown_building" } };
@@ -502,6 +514,7 @@ routes.post("/api/research", async (c) => {
     const body = await c.req.json().catch(() => null);
     const parsed = researchSchema.safeParse(body);
     if (!parsed.success) return { status: 400, data: { error: "invalid_input" } };
+    if (await isPaused(c.env.DB)) return { status: 423, data: { error: "world_paused" } };
     const def = TECHS.find((t) => t.key === parsed.data.tech);
     if (!def) return { status: 400, data: { error: "unknown_tech" } };
     const ctx = await loadGame(c.env.DB, country.id);
@@ -554,6 +567,7 @@ routes.post("/api/market/orders", async (c) => {
     const parsed = orderSchema.safeParse(body);
     if (!parsed.success) return { status: 400, data: { error: "invalid_input" } };
     const { resource, side, price, quantity } = parsed.data;
+    if (await isPaused(c.env.DB, "market")) return { status: 423, data: { error: "world_paused" } };
     try {
       const result = await placeOrder(c.env.DB, country.id, resource as ResourceKey, side, price, quantity, c.req.header("idempotency-key")!);
       return { status: 201, data: result };
@@ -598,8 +612,248 @@ routes.get("/api/rankings", async (c) => {
   return ok(c, { rankings: rows });
 });
 
+routes.post("/api/dev/force-tick", async (c) => {
+  if (c.env.ENVIRONMENT !== "development") return fail(c, "not_found", 404);
+  await run(c.env.DB, "UPDATE operations SET next_tick_at = ? WHERE status = 'active'", iso(Date.now() - 1000));
+  const n = await tickDueOperations(c.env.DB, 50);
+  return ok(c, { ticks: n });
+});
+
 routes.get("/api/health", (c) => ok(c, { status: "ok", at: now() }));
 routes.get("/api/ready", async (c) => {
   const r = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM countries");
   return ok(c, { status: r ? "ready" : "empty", countries: r?.n ?? 0 });
+});
+
+
+/* ------------------------------------------------------------- military */
+
+routes.get("/api/military", async (c) => {
+  const { country } = await requireCountry(c);
+  await tickDueOperations(c.env.DB, 10);
+  const units = await loadUnits(c.env.DB, country.id);
+  const summary = summarize(units, country.gdp);
+  const profile = JSON.parse(country.profile_json);
+  const regions = await getRegions(c.env.DB, country.id);
+  const ops = await all<any>(
+    c.env.DB,
+    `SELECT o.id, o.public_id, o.stance, o.status, o.control_bp, o.control_start_bp, o.ticks, o.next_tick_at,
+            o.attacker_country_id, o.defender_country_id, o.attacker_power, o.defender_power,
+            a.name_fa AS attacker_name, d.name_fa AS defender_name, r.name_fa AS region_name, r.kind AS region_kind
+       FROM operations o JOIN countries a ON a.id = o.attacker_country_id JOIN countries d ON d.id = o.defender_country_id
+       JOIN country_regions r ON r.id = o.region_id
+      WHERE o.status = 'active' AND (o.attacker_country_id = ? OR o.defender_country_id = ?)
+      ORDER BY o.id DESC`,
+    country.id,
+    country.id,
+  );
+  const targets = await all<any>(
+    c.env.DB,
+    `SELECT c.id AS country_id, c.name_fa AS country_name, c.iso2,
+            r.id AS region_id, r.name_fa AS region_name, r.kind, r.control_bp, r.occupier_country_id
+       FROM countries c JOIN country_regions r ON r.country_id = c.id
+      WHERE c.status = 'owned' AND c.id != ? AND r.occupier_country_id IS NULL
+      ORDER BY c.name_fa, r.id`,
+    country.id,
+  );
+  const w = await all<{ id: number; a_name: string; b_name: string; attacker_country_id: number; defender_country_id: number }>(
+    c.env.DB,
+    `SELECT w.id, a.name_fa AS a_name, b.name_fa AS b_name, w.attacker_country_id, w.defender_country_id
+       FROM wars w JOIN countries a ON a.id = w.attacker_country_id JOIN countries b ON b.id = w.defender_country_id
+      WHERE w.status = 'active' AND (w.attacker_country_id = ? OR w.defender_country_id = ?)`,
+    country.id,
+    country.id,
+  );
+  return ok(c, {
+    country: { id: country.id, nameFa: country.name_fa, iso2: country.iso2, gdp: country.gdp },
+    launchCost: { money: Math.round(country.gdp * 0.002), oil: Math.round(profile.oilCap * 0.5 * 1000) },
+    summary,
+    units: summary.units,
+    catalogue: UNITS.map((u) => ({
+      ...u,
+      cost: unitCost(u, profile, country.gdp, 1),
+    })),
+    regions,
+    operations: ops,
+    targets,
+    wars: w,
+  });
+});
+
+routes.post("/api/military/recruit", async (c) => {
+  return withIdempotency(c, "military.recruit", async () => {
+    const { user } = await requireUser(c);
+    const country = await ownedCountry(c.env.DB, user.id);
+    if (!country) return { status: 409, data: { error: "no_country" } };
+    const body = await c.req.json().catch(() => null);
+    if (await isPaused(c.env.DB, "military")) return { status: 423, data: { error: "world_paused" } };
+    const type = String(body?.type ?? "") as UnitKey;
+    const batches = Number(body?.batches ?? 1);
+    const profile = JSON.parse(country.profile_json);
+    try {
+      const res = await recruit(c.env.DB, country, profile, type, batches);
+      return { status: 201, data: res };
+    } catch (e) {
+      if (e instanceof HTTPException) return { status: e.status, data: { error: e.message } };
+      return { status: 500, data: { error: "recruit_failed" } };
+    }
+  });
+});
+
+routes.post("/api/operations", async (c) => {
+  return withIdempotency(c, "operation.launch", async () => {
+    const { user } = await requireUser(c);
+    const attacker = await ownedCountry(c.env.DB, user.id);
+    if (!attacker) return { status: 409, data: { error: "no_country" } };
+    if (await isPaused(c.env.DB, "military")) return { status: 423, data: { error: "world_paused" } };
+    const body = await c.req.json().catch(() => null);
+    const regionId = Number(body?.regionId);
+    const stance = String(body?.stance ?? "attrition");
+    const commitments = body?.commitments && typeof body.commitments === "object" ? body.commitments : {};
+    const region = await one<{ id: number; country_id: number }>(c.env.DB, "SELECT id, country_id FROM country_regions WHERE id = ?", regionId);
+    if (!region) return { status: 404, data: { error: "region_not_found" } };
+    const defender = await one<CountryRow>(c.env.DB, "SELECT * FROM countries WHERE id = ?", region.country_id);
+    if (!defender || defender.status !== "owned") return { status: 409, data: { error: "target_not_owned" } };
+    try {
+      const res = await launchOperation(c.env.DB, attacker, defender, { regionId, stance: stance as any, commitments }, c.req.header("idempotency-key")!);
+      return { status: 201, data: res };
+    } catch (e) {
+      if (e instanceof HTTPException) return { status: e.status, data: { error: e.message } };
+      return { status: 500, data: { error: "operation_failed" } };
+    }
+  });
+});
+
+routes.post("/api/operations/:id/decision", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const country = await ownedCountry(c.env.DB, user.id);
+  if (!country) return fail(c, "no_country", 409);
+  const body = await c.req.json().catch(() => null);
+  try {
+    await setDecision(c.env.DB, country.id, Number(c.req.param("id")), String(body?.decision ?? ""));
+    return ok(c, { ok: true });
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "decision_failed", 500);
+  }
+});
+
+routes.get("/api/operations/:id", async (c) => {
+  const { country } = await requireCountry(c);
+  const op = await one<any>(c.env.DB, "SELECT * FROM operations WHERE id = ?", Number(c.req.param("id")));
+  if (!op) return fail(c, "not_found", 404);
+  if (op.attacker_country_id !== country.id && op.defender_country_id !== country.id) return fail(c, "forbidden", 403);
+  const logs = await all<any>(c.env.DB, "SELECT * FROM battle_logs WHERE operation_id = ? ORDER BY tick", op.id);
+  return ok(c, { operation: op, logs });
+});
+
+/* ------------------------------------------------------------ diplomacy */
+
+routes.get("/api/diplomacy", async (c) => {
+  const { country } = await requireCountry(c);
+  const base = await listDiplomacy(c.env.DB, country.id);
+  const targets = await all<any>(
+    c.env.DB,
+    `SELECT id, name_fa, iso2 FROM countries WHERE status = 'owned' AND id != ? ORDER BY name_fa`,
+    country.id,
+  );
+  return ok(c, { ...base, targets, offersFa: { nap: "پیمان عدم تعرض", ceasefire: "آتش‌بس", peace: "پیمان صلح" } });
+});
+
+routes.post("/api/diplomacy/offers", async (c) => {
+  return withIdempotency(c, "diplomacy.offer", async () => {
+    const { user } = await requireUser(c);
+    const from = await ownedCountry(c.env.DB, user.id);
+    if (!from) return { status: 409, data: { error: "no_country" } };
+    const body = await c.req.json().catch(() => null);
+    if (await isPaused(c.env.DB, "diplomacy")) return { status: 423, data: { error: "world_paused" } };
+    const toId = Number(body?.toCountryId);
+    const type = String(body?.type ?? "");
+    const to = await one<CountryRow>(c.env.DB, "SELECT * FROM countries WHERE id = ? AND status = 'owned'", toId);
+    if (!to) return { status: 404, data: { error: "target_not_found" } };
+    try {
+      const id = await createOffer(c.env.DB, from, to, type, {}, c.req.header("idempotency-key")!);
+      return { status: 201, data: { offerId: id } };
+    } catch (e) {
+      if (e instanceof HTTPException) return { status: e.status, data: { error: e.message } };
+      return { status: 500, data: { error: "offer_failed" } };
+    }
+  });
+});
+
+routes.post("/api/diplomacy/offers/:id/respond", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const country = await ownedCountry(c.env.DB, user.id);
+  if (!country) return fail(c, "no_country", 409);
+  const body = await c.req.json().catch(() => null);
+  try {
+    const res = await respondOffer(c.env.DB, country.id, Number(c.req.param("id")), Boolean(body?.accept));
+    return ok(c, res);
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "respond_failed", 500);
+  }
+});
+
+routes.get("/api/alliances", async (c) => {
+  const { country } = await requireCountry(c);
+  return ok(c, await listAlliances(c.env.DB, country.id));
+});
+
+routes.post("/api/alliances", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const country = await ownedCountry(c.env.DB, user.id);
+  if (!country) return fail(c, "no_country", 409);
+  const body = await c.req.json().catch(() => null);
+  if (await isPaused(c.env.DB, "diplomacy")) return fail(c, "world_paused", 423);
+  try {
+    if (body?.action === "join") {
+      await joinAlliance(c.env.DB, country, Number(body.allianceId));
+    } else if (body?.action === "leave") {
+      await leaveAlliance(c.env.DB, country);
+    } else {
+      await createAlliance(c.env.DB, country, String(body?.name ?? ""), String(body?.tag ?? ""));
+    }
+    return ok(c, { ok: true });
+  } catch (e) {
+    if (e instanceof HTTPException) return fail(c, e.message, e.status);
+    return fail(c, "alliance_failed", 500);
+  }
+});
+
+/* --------------------------------------------------------- notifications */
+
+routes.get("/api/notifications", async (c) => {
+  const { user } = await requireUser(c);
+  const rows = await all<any>(
+    c.env.DB,
+    "SELECT id, kind, severity, title_fa, body_fa, link, read_at, created_at FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 40",
+    user.id,
+  );
+  return ok(c, { notifications: rows, unread: await unreadCount(c.env.DB, user.id) });
+});
+
+routes.post("/api/notifications/read", async (c) => {
+  const { user } = await requireUser(c);
+  const s = await loadSession(c);
+  assertCsrf(c, s!.session.csrf);
+  const body = await c.req.json().catch(() => null);
+  if (body?.id) {
+    await run(c.env.DB, "UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?", now(), Number(body.id), user.id);
+  } else {
+    await run(c.env.DB, "UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL", now(), user.id);
+  }
+  return ok(c, { unread: await unreadCount(c.env.DB, user.id) });
+});
+
+routes.get("/api/settlements", async (c) => {
+  const { country } = await requireCountry(c);
+  const rows = await all<any>(c.env.DB, "SELECT day, revenue, costs, net FROM budget_settlements WHERE country_id = ? ORDER BY day DESC LIMIT 14", country.id);
+  return ok(c, { settlements: rows });
 });

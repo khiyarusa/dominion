@@ -29,7 +29,13 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError("network_error", res.status);
   }
-  if (!body?.ok) throw new ApiError(body?.error ?? "unknown_error", res.status);
+  if (!body?.ok) {
+    const err = new ApiError(body?.error ?? "unknown_error", res.status);
+    if (err.code === "no_country" && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("dominion:no-country"));
+    }
+    throw err;
+  }
   return body.data as T;
 }
 

@@ -3,6 +3,8 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { routes } from "./routes.js";
 import type { App } from "./session.js";
+import { tickDueOperations } from "./war.js";
+import { dailySnapshot } from "./settle.js";
 
 const app = new Hono<App>();
 
@@ -47,4 +49,24 @@ app.onError((err, c) => {
   return c.json({ ok: false, error: "internal_error" }, 500);
 });
 
-export default app;
+async function handleCron(env: App["Bindings"], cron: string): Promise<void> {
+  try {
+    if (cron.startsWith("0 0") || cron === "0 0 * * *") {
+      const day = new Date().toISOString().slice(0, 10);
+      const n = await dailySnapshot(env.DB, day);
+      console.log(JSON.stringify({ level: "info", job: "daily_settlement", day, countries: n }));
+    } else {
+      const n = await tickDueOperations(env.DB, 20);
+      if (n > 0) console.log(JSON.stringify({ level: "info", job: "operation_ticks", ticks: n }));
+    }
+  } catch (err) {
+    console.error(JSON.stringify({ level: "error", job: "cron", cron, message: err instanceof Error ? err.message : String(err) }));
+  }
+}
+
+export default {
+  fetch: (req: Request, env: App["Bindings"], ctx: ExecutionContext) => app.fetch(req, env, ctx),
+  scheduled: (event: ScheduledController, env: App["Bindings"], ctx: ExecutionContext) => {
+    ctx.waitUntil(handleCron(env, event.cron));
+  },
+};

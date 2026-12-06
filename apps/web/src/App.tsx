@@ -10,8 +10,10 @@ import { Economy } from "./pages/Economy";
 import { Market } from "./pages/Market";
 import { World } from "./pages/World";
 import { Settings } from "./pages/Settings";
+import { Military } from "./pages/Military";
+import { Diplomacy } from "./pages/Diplomacy";
 
-const ROUTES = ["dashboard", "economy", "market", "world", "settings"];
+const ROUTES = ["dashboard", "economy", "market", "military", "diplomacy", "world", "settings"];
 
 function readRoute(): string {
   const h = location.hash.replace(/^#\/?/, "").split("?")[0]!;
@@ -40,8 +42,13 @@ export function App() {
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    const onLost = () => refresh();
+    window.addEventListener("dominion:no-country", onLost);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("dominion:no-country", onLost);
+    };
+  }, [refresh]);
 
   const go = useCallback((r: string) => {
     location.hash = `#/${r}`;
@@ -64,13 +71,15 @@ export function App() {
   const page =
     route === "economy" ? <Economy go={go} notify={notify} /> :
     route === "market" ? <Market notify={notify} /> :
+    route === "military" ? <Military notify={notify} go={go} /> :
+    route === "diplomacy" ? <Diplomacy notify={notify} /> :
     route === "world" ? <World notify={notify} /> :
     route === "settings" ? <Settings me={current} onLogout={() => { setMe({ user: null }); go("dashboard"); }} notify={notify} /> :
     <Dashboard go={go} />;
 
   return (
     <>
-      <Shell me={current} route={route} go={go}>{page}</Shell>
+      <Shell me={current} route={route} go={go} onUnread={(n) => setMe((m) => (m ? { ...m, unread: n } : m))}>{page}</Shell>
       {toast && <Toast msg={toast.msg} tone={toast.tone} onClose={() => setToast(null)} />}
     </>
   );

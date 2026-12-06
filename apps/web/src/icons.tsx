@@ -72,3 +72,7 @@ export const IconLock = (p: SVGProps<SVGSVGElement>) => (
 export const IconGlobe = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z" /></svg>
 );
+
+export const IconHandshake = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><path d="M5 21V3" /><path d="M5 4h12l-2.5 4L17 12H5" /></svg>
+);

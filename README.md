@@ -4,14 +4,15 @@ Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
 
 - **Player:** https://dominion-player.z-e-u-s-r2oat3.workers.dev
 - **Admin (independent):** https://dominion-admin.z-e-u-s-r2oat3.workers.dev
-- **Status:** Stage 1 deployed on Cloudflare Free Tier (D1 + Workers, $0/month).
+- **Status:** Stages 1–3 deployed on Cloudflare Free Tier (D1 + Workers, $0/month): economy, construction, research, market, military, territory, war, diplomacy, alliances, notifications, independent admin.
 - **Owner directive applied:** fully free, Cloudflare-only, portable to MySQL/VPS later.
 
 ## Documents
 
 | Document | Contents |
 | --- | --- |
-| [STAGE_1_REPORT.md](docs/STAGE_1_REPORT.md) | What is built, test output, screenshots, admin hand-over, limitations |
+| [STAGE_1_REPORT.md](docs/STAGE_1_REPORT.md) | Foundation, economy, market, admin, deployment |
+| [STAGE_3_REPORT.md](docs/STAGE_3_REPORT.md) | Military, territory, war, diplomacy, alliances, notifications |
 | [FREE_TIER_ARCHITECTURE.md](docs/FREE_TIER_ARCHITECTURE.md) | D1/client-KDF/workers.dev deviations and the MySQL/VPS migration path |
 | [PROJECT_STATE.md](docs/PROJECT_STATE.md) | Living checklist |
 | [GDD.md](docs/GDD.md) | Full game design (economy, construction, research, war, diplomacy) |

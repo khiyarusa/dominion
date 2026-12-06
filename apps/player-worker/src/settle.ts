@@ -3,12 +3,14 @@ import {
   TECHS,
   dailyFlows,
   modifiersFrom,
+  controlFactor as computeControl,
   type BuildingKey,
   type CountryProfile,
   type DailyFlows,
   type ResourceKey,
 } from "@dominion/core";
 import { all, iso, one, run, type CountryRow, type StateRow } from "./db.js";
+import { adjustReadiness, militaryUpkeep } from "./military.js";
 
 export interface GameCtx {
   country: CountryRow;
@@ -16,6 +18,9 @@ export interface GameCtx {
   profile: CountryProfile;
   buildings: { key: BuildingKey; level: number }[];
   techs: string[];
+  control: number;
+  militaryUpkeep: number;
+  warExhaustionBp: number;
 }
 
 const RESOURCE_NET: Record<ResourceKey, keyof DailyFlows> = {
@@ -39,17 +44,26 @@ export async function loadGame(db: D1Database, countryId: number): Promise<GameC
     level: byKey.get(b.key) ?? 0,
   }));
   const techs = (await all<{ tech_key: string }>(db, "SELECT tech_key FROM country_techs WHERE country_id = ?", countryId)).map((t) => t.tech_key);
+  const regions = await all<{ control_bp: number; occupier_country_id: number | null }>(
+    db,
+    "SELECT control_bp, occupier_country_id FROM country_regions WHERE country_id = ?",
+    countryId,
+  );
   return {
     country,
     state,
     profile: JSON.parse(country.profile_json) as CountryProfile,
     buildings,
     techs,
+    control: computeControl(regions, countryId),
+    militaryUpkeep: await militaryUpkeep(db, countryId, country.gdp),
+    warExhaustionBp: state.war_exhaustion_bp ?? 0,
   };
 }
 
 export function flowsFor(ctx: GameCtx): DailyFlows {
   const mods = modifiersFrom(ctx.buildings, ctx.techs);
+  const exhaustion = Math.max(0.55, 1 - ctx.warExhaustionBp / 20000);
   return dailyFlows({
     gdp: ctx.country.gdp,
     population: ctx.country.population,
@@ -59,6 +73,8 @@ export function flowsFor(ctx: GameCtx): DailyFlows {
     debt: ctx.state.debt,
     buildingLevels: ctx.buildings.reduce((s, b) => s + b.level, 0),
     mods,
+    militaryUpkeep: ctx.militaryUpkeep,
+    controlFactor: ctx.control * exhaustion,
   });
 }
 
@@ -157,6 +173,7 @@ export async function settleCountry(db: D1Database, countryId: number): Promise<
   if (foodShort) satisfaction -= Math.ceil(80 * days);
   if (energyShort) stability -= Math.ceil(60 * days);
   if (ctx.state.treasury + treasuryDelta < 0) stability -= Math.ceil(70 * days);
+  if (ctx.warExhaustionBp > 3000) stability -= Math.ceil(40 * days);
   if (!foodShort && !energyShort && ctx.state.treasury + treasuryDelta >= 0) {
     if (stability < 6000) stability += Math.ceil(20 * days);
     if (satisfaction < 6000) satisfaction += Math.ceil(20 * days);
@@ -226,3 +243,37 @@ export async function settleAndComplete(db: D1Database, countryId: number): Prom
 }
 
 export { TECHS, BUILDINGS };
+
+
+/** Once a day: immutable accounting snapshot + military upkeep readiness + exhaustion decay. */
+export async function dailySnapshot(db: D1Database, day: string): Promise<number> {
+  const rows = await all<{ country_id: number }>(db, "SELECT country_id FROM country_state");
+  let n = 0;
+  for (const row of rows) {
+    const ctx = await loadGame(db, row.country_id);
+    if (!ctx) continue;
+    const flows = flowsFor(ctx);
+    const inserted = await run(
+      db,
+      `INSERT OR IGNORE INTO budget_settlements (country_id, day, revenue, costs, net, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      row.country_id,
+      day,
+      Math.round(flows.revenue),
+      Math.round(flows.costs),
+      Math.round(flows.net),
+      iso(Date.now()),
+    );
+    if (!inserted.meta.changes) continue;
+    n++;
+    if (ctx.state.treasury < 0) await adjustReadiness(db, row.country_id, -150);
+    else if (ctx.state.treasury < flows.costs * 2) await adjustReadiness(db, row.country_id, 10);
+    else await adjustReadiness(db, row.country_id, 45);
+    await run(
+      db,
+      "UPDATE country_state SET war_exhaustion_bp = MAX(0, war_exhaustion_bp - 120) WHERE country_id = ?",
+      row.country_id,
+    );
+  }
+  return n;
+}
