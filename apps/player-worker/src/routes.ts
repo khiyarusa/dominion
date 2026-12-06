@@ -890,6 +890,11 @@ routes.post("/api/internal/tick", async (c) => {
   if (!secret) return fail(c, "scheduler_disabled", 503);
   if (!safeEqualHex(given, secret)) return fail(c, "forbidden", 403);
   const ticks = await tickDueOperations(c.env.DB, 40);
+  const stamp = now();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE diplomatic_offers SET status = 'expired' WHERE status = 'pending' AND expires_at < ?").bind(stamp),
+    c.env.DB.prepare("UPDATE treaties SET status = 'expired' WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at < ?").bind(stamp),
+  ]).catch(() => undefined);
   const due = await all<{ country_id: number }>(
     c.env.DB,
     `SELECT DISTINCT country_id FROM construction_orders WHERE status = 'active' AND complete_at <= ?
