@@ -11,7 +11,8 @@ Last updated: 2026-12-06
 - [x] Stage 2 — ownership, economy, construction, research, market, admin economy controls
 - [x] Stage 3 — military, territory, phased war, diplomacy, alliances, notifications, admin world control
 - [x] Stage 4 — chat (global/alliance/DM), profiles, onboarding, analytics, announcements, moderation, CI, backup
-- [ ] Stage 5 — hardening, load, restore drill, launch
+- [x] Stage 5 — security/concurrency probes (9/9), ledger reconciliation (0 variance), backup + restore drill, production burst test, CI
+- [ ] Public launch — owner approvals: rotate leaked credentials, complete admin TOTP setup, decide Workers Paid/domain, sustained load test on staging
 
 ## Live
 

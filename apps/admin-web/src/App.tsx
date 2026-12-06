@@ -284,6 +284,10 @@ function CountriesTab() {
 
 function WorldTab() {
   const { data, err, reload } = useAsync<{ flags: any[]; operations: any[]; lastSettlement: any }>(() => api("/world"), []);
+  const [rec, setRec] = useState<any>(null);
+  async function reconcile() {
+    try { setRec(await api("/reconcile")); } catch (e: any) { alert(e.message); }
+  }
   async function toggle(scope: string, paused: boolean) {
     const reason = prompt(`${paused ? "توقف" : "ادامه"} ${scope} — دلیل (حداقل ۵ کاراکتر):`);
     if (!reason || reason.length < 5) return;
@@ -312,6 +316,28 @@ function WorldTab() {
         </div>
         <p className="hint" style={{ marginTop: 8 }}>توقف یک زیرسیستم، برنامه را متوقف نمی‌کند؛ فقط دستورهای نوشتنی آن حوزه رد می‌شوند.</p>
         <p className="hint">آخرین تسویه روزانه: {data.lastSettlement?.day ?? "—"} ({data.lastSettlement?.n ?? 0} کشور)</p>
+      </div>
+      <div className="card">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <h3 style={{ margin: 0 }}>بازبینی یکپارچگی داده</h3>
+          <button className="btn sm" onClick={reconcile}>اجرای بازبینی</button>
+        </div>
+        {rec && (
+          <div style={{ marginTop: 8 }}>
+            <span className={`pill ${rec.ok ? "ok" : "bad"}`}>{rec.ok ? "سالم" : `${rec.failed} مورد ناسازگار`}</span>
+            <table className="table" style={{ marginTop: 6 }}>
+              <tbody>
+                {rec.checks.map((ch: any) => (
+                  <tr key={ch.key}>
+                    <td>{ch.fa}</td>
+                    <td><span className={`pill ${ch.ok ? "ok" : "bad"}`}>{ch.ok ? "OK" : ch.count}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="hint">شامل تطابق دفتر مالی با خزانه، مالکیت، خاموشی کشورهای بدون فرمانده، بازار و مناطق.</p>
       </div>
       <AnnouncementForm />
       <div className="card">

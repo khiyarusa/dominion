@@ -259,6 +259,19 @@ routes.post("/api/countries/:id/claim", async (c) => {
        VALUES ('world', 2, ?, 'country.claimed', ?, ?)`,
     ).bind(id, JSON.stringify({ country: country.name_fa, user: user.handle }), now()),
   );
+  const prior = await one<{ s: number }>(
+    c.env.DB,
+    "SELECT COALESCE(SUM(CASE direction WHEN 'credit' THEN amount ELSE -amount END),0) AS s FROM financial_ledger WHERE country_id = ?",
+    id,
+  );
+  if ((prior?.s ?? 0) !== 0) {
+    seed.push(
+      c.env.DB.prepare(
+        `INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at)
+         VALUES (?, 'reset', ?, ?, 'state.reset', ?)`,
+      ).bind(id, (prior?.s ?? 0) > 0 ? "debit" : "credit", Math.abs(prior?.s ?? 0), now()),
+    );
+  }
   seed.push(
     c.env.DB.prepare(
       `INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at)
@@ -482,14 +495,18 @@ routes.post("/api/buildings", async (c) => {
       const steelOk = cost.steel === 0 || Boolean(results[1]?.meta?.changes);
       const rareOk = cost.rare === 0 || Boolean(results[2]?.meta?.changes);
       if (!moneyOk || !steelOk || !rareOk) {
-        await c.env.DB.batch([
-          c.env.DB.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(cost.money, country.id),
-          c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'steel'").bind(cost.steel, country.id),
-          c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'rare_minerals'").bind(cost.rare, country.id),
+        const refunds: D1PreparedStatement[] = [
           c.env.DB.prepare("DELETE FROM construction_orders WHERE country_id = ? AND idempotency_key = ?").bind(country.id, c.req.header("idempotency-key")),
-        ]);
+        ];
+        if (moneyOk) refunds.push(c.env.DB.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(cost.money, country.id));
+        if (steelOk) refunds.push(c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'steel'").bind(cost.steel, country.id));
+        if (rareOk) refunds.push(c.env.DB.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'rare_minerals'").bind(cost.rare, country.id));
+        await c.env.DB.batch(refunds);
         return { status: 400, data: { error: "insufficient_resources" } };
       }
+      await run(c.env.DB,
+        "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'construction', 'debit', ?, 'construction.order', ?)",
+        country.id, cost.money, now());
     } catch {
       return { status: 409, data: { error: "conflict" } };
     }
@@ -537,7 +554,7 @@ routes.post("/api/research", async (c) => {
     if (ctx.state.treasury < cost.money) return { status: 400, data: { error: "insufficient_funds" } };
     const completeAt = iso(Date.now() + cost.hours * 3600_000);
     try {
-      await c.env.DB.batch([
+      const results = await c.env.DB.batch([
         c.env.DB.prepare("UPDATE country_state SET treasury = treasury - ?, updated_at = ? WHERE country_id = ? AND treasury >= ?")
           .bind(cost.money, now(), country.id, cost.money),
         c.env.DB.prepare(
@@ -545,6 +562,13 @@ routes.post("/api/research", async (c) => {
            VALUES (?, ?, ?, ?, ?, ?)`,
         ).bind(country.id, def.key, cost.money, now(), completeAt, c.req.header("idempotency-key")),
       ]);
+      if (!results[0]?.meta?.changes) {
+        await run(c.env.DB, "DELETE FROM research_projects WHERE country_id = ? AND idempotency_key = ?", country.id, c.req.header("idempotency-key"));
+        return { status: 400, data: { error: "insufficient_funds" } };
+      }
+      await run(c.env.DB,
+        "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'research', 'debit', ?, 'research.start', ?)",
+        country.id, cost.money, now());
     } catch {
       return { status: 409, data: { error: "conflict" } };
     }

@@ -206,6 +206,9 @@ export async function createAlliance(db: D1Database, country: CountryRow, name: 
   const paid = await run(db, "UPDATE country_state SET treasury = treasury - ? WHERE country_id = ? AND treasury >= ?", cost, country.id, cost);
   if (!paid.meta.changes) throw new HTTPException(400, { message: "insufficient_funds" });
   const now = iso(Date.now());
+  await run(db,
+    "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'diplomacy', 'debit', ?, 'diplomacy.alliance', ?)",
+    country.id, cost, now);
   const al = await one<{ id: number }>(
     db,
     "INSERT INTO alliances (public_id, name, tag, leader_country_id, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",

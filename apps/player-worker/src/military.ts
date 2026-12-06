@@ -127,26 +127,26 @@ export async function recruit(
                         / MAX(1, military_units.quantity + excluded.quantity),
          quantity = military_units.quantity + excluded.quantity`,
     ).bind(country.id, type, cost.troops),
-    db.prepare(
-      `INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at)
-       VALUES (?, 'military', 'debit', ?, 'military.recruit', ?)`,
-    ).bind(country.id, cost.money, now),
   ]);
 
-  const ok = Boolean(results[0]?.meta?.changes) &&
-    (cost.steel === 0 || Boolean(results[1]?.meta?.changes)) &&
-    (cost.alu === 0 || Boolean(results[2]?.meta?.changes)) &&
-    (cost.rare === 0 || Boolean(results[3]?.meta?.changes));
-  if (!ok) {
-    await db.batch([
-      db.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(cost.money, country.id),
-      db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'steel'").bind(cost.steel, country.id),
-      db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'aluminium'").bind(cost.alu, country.id),
-      db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'rare_minerals'").bind(cost.rare, country.id),
+  const moneyOk = Boolean(results[0]?.meta?.changes);
+  const steelOk = cost.steel === 0 || Boolean(results[1]?.meta?.changes);
+  const aluOk = cost.alu === 0 || Boolean(results[2]?.meta?.changes);
+  const rareOk = cost.rare === 0 || Boolean(results[3]?.meta?.changes);
+  if (!moneyOk || !steelOk || !aluOk || !rareOk) {
+    const refunds: D1PreparedStatement[] = [
       db.prepare("UPDATE military_units SET quantity = MAX(0, quantity - ?) WHERE country_id = ? AND type = ?").bind(cost.troops, country.id, type),
-    ]);
+    ];
+    if (moneyOk) refunds.push(db.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(cost.money, country.id));
+    if (steelOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'steel'").bind(cost.steel, country.id));
+    if (aluOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'aluminium'").bind(cost.alu, country.id));
+    if (rareOk) refunds.push(db.prepare("UPDATE country_resources SET amount = amount + ? WHERE country_id = ? AND resource = 'rare_minerals'").bind(cost.rare, country.id));
+    await db.batch(refunds);
     throw new HTTPException(400, { message: "insufficient_resources" });
   }
+  await run(db,
+    "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'military', 'debit', ?, 'military.recruit', ?)",
+    country.id, cost.money, now);
 
   const row = await one<UnitRow>(db, "SELECT * FROM military_units WHERE country_id = ? AND type = ?", country.id, type);
   return { type, troops: cost.troops, readinessBp: row?.readiness_bp ?? 7000 };

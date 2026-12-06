@@ -38,6 +38,8 @@ const reports = await call("/api/reports");
 console.log("reports", reports.reports.length);
 const chat = await call("/api/chat");
 console.log("chat moderation messages", chat.messages.length);
+const rec = await call("/api/reconcile");
+console.log("reconcile", { ok: rec.ok, failed: rec.failed, checks: rec.checks.filter((x) => !x.ok).map((x) => x.key) });
 
 const browser = await chromium.launch({ executablePath: HS, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 }, locale: "fa-IR" });

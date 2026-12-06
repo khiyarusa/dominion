@@ -318,6 +318,45 @@ app.post("/api/world/pause", async (c) => {
   return ok(c, { key, paused: parsed.data.paused });
 });
 
+app.get("/api/reconcile", async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const ledger = await all<any>(
+    db,
+    `SELECT s.country_id, s.treasury, COALESCE(SUM(CASE f.direction WHEN 'credit' THEN f.amount ELSE -f.amount END),0) AS ledger
+       FROM country_state s LEFT JOIN financial_ledger f ON f.country_id = s.country_id
+      GROUP BY s.country_id
+     HAVING s.treasury != COALESCE(SUM(CASE f.direction WHEN 'credit' THEN f.amount ELSE -f.amount END),0)
+      LIMIT 20`,
+  );
+  const counts = await Promise.all([
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM countries WHERE status = 'owned' AND owner_id IS NULL"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM countries WHERE status != 'owned' AND owner_id IS NOT NULL"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM country_state s JOIN countries c ON c.id = s.country_id WHERE c.owner_id IS NULL"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM military_units u JOIN countries c ON c.id = u.country_id WHERE c.owner_id IS NULL AND u.quantity > 0"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM ownership_history o JOIN countries c ON c.id = o.country_id WHERE o.ended_at IS NULL AND (c.owner_id IS NULL OR c.owner_id != o.user_id)"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM market_orders WHERE filled > quantity"),
+    one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM market_orders o WHERE o.filled != (SELECT COALESCE(SUM(quantity),0) FROM market_fills f WHERE f.buy_order_id = o.id OR f.sell_order_id = o.id)`),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM country_regions WHERE control_bp < 0 OR control_bp > 10000"),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM operations o LEFT JOIN country_regions r ON r.id = o.region_id WHERE o.status = 'active' AND r.id IS NULL"),
+  ]);
+  const [ownedNoOwner, unownedWithOwner, stateForUnowned, unitsForUnowned, tenure, marketFilled, fillSum, regionBounds, orphanOps] = counts;
+  const checks = [
+    { key: "ledger_vs_treasury", fa: "تطابق دفتر مالی با خزانه", ok: ledger.length === 0, count: ledger.length, sample: ledger },
+    { key: "owned_without_owner", fa: "کشور فعال بدون مالک", ok: (ownedNoOwner?.n ?? 0) === 0, count: ownedNoOwner?.n ?? 0 },
+    { key: "unowned_with_owner", fa: "کشور غیرفعال با مالک", ok: (unownedWithOwner?.n ?? 0) === 0, count: unownedWithOwner?.n ?? 0 },
+    { key: "state_for_unowned", fa: "وضعیت اقتصادی برای کشور خاموش", ok: (stateForUnowned?.n ?? 0) === 0, count: stateForUnowned?.n ?? 0 },
+    { key: "units_for_unowned", fa: "ارتش برای کشور خاموش", ok: (unitsForUnowned?.n ?? 0) === 0, count: unitsForUnowned?.n ?? 0 },
+    { key: "open_tenure", fa: "تطابق سابقه مالکیت", ok: (tenure?.n ?? 0) === 0, count: tenure?.n ?? 0 },
+    { key: "market_filled", fa: "سفارش بیش از مقدار", ok: (marketFilled?.n ?? 0) === 0, count: marketFilled?.n ?? 0 },
+    { key: "market_fill_sum", fa: "تطابق پر شدن سفارش با معاملات", ok: (fillSum?.n ?? 0) === 0, count: fillSum?.n ?? 0 },
+    { key: "region_bounds", fa: "محدوده کنترل مناطق", ok: (regionBounds?.n ?? 0) === 0, count: regionBounds?.n ?? 0 },
+    { key: "orphan_operations", fa: "عملیات بدون منطقه", ok: (orphanOps?.n ?? 0) === 0, count: orphanOps?.n ?? 0 },
+  ];
+  const failed = checks.filter((x) => !x.ok);
+  return ok(c, { ok: failed.length === 0, checks, failed: failed.length, at: now() });
+});
+
 app.get("/api/analytics", async (c) => {
   await requireAdmin(c);
   const db = c.env.DB;

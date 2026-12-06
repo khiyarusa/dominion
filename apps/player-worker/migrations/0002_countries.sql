@@ -196,4 +196,3 @@ INSERT OR REPLACE INTO countries (id, code, iso2, name_fa, name_en, continent, p
 INSERT OR REPLACE INTO countries (id, code, iso2, name_fa, name_en, continent, population, gdp, profile_json, status) VALUES (195, 'YEM', 'YE', 'یمن', 'Yemen', 'AS', 41773878, 21606160663, '{"oilCap":342548,"energyCap":10443,"foodCap":51594,"steelCap":156,"aluCap":0,"rareCap":0}', 'unowned');
 INSERT OR REPLACE INTO countries (id, code, iso2, name_fa, name_en, continent, population, gdp, profile_json, status) VALUES (196, 'GRC', 'GR', 'یونان', 'Greece', 'EU', 10413962, 280635521324, '{"oilCap":207,"energyCap":124505,"foodCap":11298,"steelCap":1528,"aluCap":15,"rareCap":0}', 'unowned');
 INSERT OR IGNORE INTO config (key, value_json, updated_at, updated_by) VALUES ('market.fee_bp','60',datetime('now'),'seed'),('economy.tax.default_bp','1800',datetime('now'),'seed'),('world.name','"جهان یک"',datetime('now'),'seed');
-COMMIT;

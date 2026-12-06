@@ -148,6 +148,9 @@ export async function launchOperation(
     costMoney,
   );
   if (!moneyOk.meta.changes) throw new HTTPException(400, { message: "insufficient_funds" });
+  await run(db,
+    "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'military', 'debit', ?, 'military.operation', ?)",
+    attacker.id, costMoney, now);
   if (costOil > 0) {
     await run(
       db,

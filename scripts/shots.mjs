@@ -68,6 +68,7 @@ async function shots(name, width, height, dsf, routes) {
 
 await shots("player-360", 360, 760, 2, ["dashboard", "economy", "market", "military", "diplomacy", "world", "world@chat", "world@profile"]);
 await shots("player-390", 390, 844, 2, ["dashboard"]);
+await shots("player-768", 768, 1024, 1, ["dashboard", "military"]);
 await shots("player-1440", 1440, 900, 1, ["dashboard", "economy", "market"]);
 
 const actx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fa-IR" });

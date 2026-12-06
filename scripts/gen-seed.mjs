@@ -22,7 +22,6 @@ lines.push(
     `('economy.tax.default_bp','1800',datetime('now'),'seed'),` +
     `('world.name','"جهان یک"',datetime('now'),'seed');`,
 );
-lines.push("COMMIT;");
 await writeFile(path.join(ROOT, "apps/player-worker/migrations/0002_countries.sql"), lines.join("\n") + "\n");
 console.log(`seed rows: ${rows.length}`);
 

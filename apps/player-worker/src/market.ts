@@ -95,6 +95,9 @@ export async function cancelOrder(db: D1Database, countryId: number, orderId: nu
     if (order.side === "buy") {
       const refund = Math.round((order.price * remaining) / 1000);
       await run(db, "UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?", refund, countryId);
+      await run(db,
+        "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'market', 'credit', ?, 'market.refund', ?)",
+        countryId, refund, iso(Date.now()));
     } else {
       await run(
         db,
@@ -138,6 +141,9 @@ export async function placeOrder(
         cost,
       );
       if (!r.meta.changes) throw new HTTPException(400, { message: "insufficient_funds" });
+      await run(db,
+        "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'market', 'debit', ?, 'market.escrow', ?)",
+        countryId, cost, iso(Date.now()));
     } else {
       const r = await run(
         db,
@@ -204,6 +210,11 @@ export async function placeOrder(
             .prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?")
             .bind(fillCost - fee, sellerCountry),
         );
+        stmts.push(
+          db
+            .prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'market', 'credit', ?, 'market.sell', ?)")
+            .bind(sellerCountry, fillCost - fee, now),
+        );
         // buyer receives goods
         stmts.push(
           db
@@ -219,6 +230,10 @@ export async function placeOrder(
           if (refund > 0) {
             stmts.push(
               db.prepare("UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?").bind(refund, countryId),
+            );
+            stmts.push(
+              db.prepare("INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'market', 'credit', ?, 'market.refund', ?)")
+                .bind(countryId, refund, now),
             );
           }
         }
@@ -255,6 +270,9 @@ export async function placeOrder(
       // roll back escrow on failure
       if (side === "buy") {
         await run(db, "UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?", cost, countryId).catch(() => undefined);
+        await run(db,
+          "INSERT INTO financial_ledger (country_id, account, direction, amount, reason, created_at) VALUES (?, 'market', 'credit', ?, 'market.refund', ?)",
+          countryId, cost, iso(Date.now())).catch(() => undefined);
       } else {
         await run(
           db,
