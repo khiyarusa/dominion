@@ -66,6 +66,11 @@ await call("/api/market/orders", {
 });
 const market = await call("/api/market?resource=steel");
 console.log("market sells", market.book.sells.length, "mine", market.mine.length);
+if (market.mine[0]) {
+  await call(`/api/market/orders/${market.mine[0].id}/cancel`, { method: "POST" });
+  const after = await call("/api/market?resource=steel");
+  console.log("cancel ok, open orders", after.mine.length);
+}
 
 await call("/api/tax", { method: "POST", body: { countryId: target.id, taxBp: 2200 } });
 dash = await call("/api/dashboard");

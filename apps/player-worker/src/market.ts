@@ -69,39 +69,43 @@ export async function getBook(db: D1Database, resource: ResourceKey) {
 }
 
 export async function cancelOrder(db: D1Database, countryId: number, orderId: number): Promise<void> {
-  const order = await one<OrderRow>(
+  const peek = await one<OrderRow>(
     db,
     "SELECT * FROM market_orders WHERE id = ? AND country_id = ? AND status IN ('open','partial')",
     orderId,
     countryId,
   );
-  if (!order) throw new HTTPException(404, { message: "order_not_found" });
-  const remaining = order.quantity - order.filled;
-  const stmts: D1PreparedStatement[] = [
-    db.prepare("UPDATE market_orders SET status = 'cancelled' WHERE id = ? AND status IN ('open','partial')").bind(orderId),
-  ];
-  if (order.side === "buy") {
-    const refund = Math.round((order.price * remaining) / 1000);
-    stmts.push(
-      db
-        .prepare(
-          `UPDATE country_state SET treasury = treasury + ?
-            WHERE country_id = ? AND EXISTS (SELECT 1 FROM market_orders WHERE id = ? AND status = 'cancelled')`,
-        )
-        .bind(refund, countryId, orderId),
+  if (!peek) throw new HTTPException(404, { message: "order_not_found" });
+
+  await withLock(db, peek.resource as ResourceKey, async () => {
+    const order = await one<OrderRow>(
+      db,
+      "SELECT * FROM market_orders WHERE id = ? AND country_id = ? AND status IN ('open','partial')",
+      orderId,
+      countryId,
     );
-  } else {
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO country_resources (country_id, resource, amount) VALUES (?, ?, ?)
-             ON CONFLICT(country_id, resource) DO UPDATE SET amount = amount + excluded.amount
-           `,
-        )
-        .bind(countryId, order.resource, remaining),
+    if (!order) throw new HTTPException(404, { message: "order_not_found" });
+    const remaining = order.quantity - order.filled;
+    const updated = await run(
+      db,
+      "UPDATE market_orders SET status = 'cancelled' WHERE id = ? AND status IN ('open','partial')",
+      orderId,
     );
-  }
-  await db.batch(stmts);
+    if (!updated.meta.changes) throw new HTTPException(409, { message: "order_changed" });
+    if (order.side === "buy") {
+      const refund = Math.round((order.price * remaining) / 1000);
+      await run(db, "UPDATE country_state SET treasury = treasury + ? WHERE country_id = ?", refund, countryId);
+    } else {
+      await run(
+        db,
+        `INSERT INTO country_resources (country_id, resource, amount) VALUES (?, ?, ?)
+         ON CONFLICT(country_id, resource) DO UPDATE SET amount = amount + excluded.amount`,
+        countryId,
+        order.resource,
+        remaining,
+      );
+    }
+  });
 }
 
 export interface PlaceResult {
