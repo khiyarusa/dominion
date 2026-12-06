@@ -1,0 +1,18 @@
+{
+  "name": "dominion",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter @dominion/web build && pnpm --filter @dominion/admin-web build",
+    "dev:web": "pnpm --filter @dominion/web dev",
+    "dev:admin": "pnpm --filter @dominion/admin-web dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "deploy:player": "pnpm --filter @dominion/web build && pnpm --filter @dominion/player-worker deploy",
+    "deploy:admin": "pnpm --filter @dominion/admin-web build && pnpm --filter @dominion/admin-worker deploy"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}

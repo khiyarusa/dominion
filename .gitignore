@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-ssr/
+.wrangler/
+.dev.vars
+*.local
+.env
+.env.*
+!.env.example
+coverage/
+.DS_Store
+*.log
+playwright-report/
+test-results/
+.cache/
+.secrets.env
+.browserlibs/

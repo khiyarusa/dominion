@@ -1,0 +1,336 @@
+import { useCallback, useEffect, useState } from "react";
+import { deriveAuthKey, newTotpSecret } from "@dominion/core";
+
+const ERROR_FA: Record<string, string> = {
+  invalid_credentials: "ایمیل یا گذرواژه نادرست است.",
+  totp_invalid: "کد تأیید دومرحله‌ای نادرست است.",
+  invalid_token: "توکن راه‌اندازی نادرست است.",
+  already_initialized: "مدیر قبلاً ساخته شده است.",
+  bootstrap_disabled: "راه‌اندازی امن غیرفعال است.",
+  csrf_failed: "درخواست نامعتبر؛ صفحه را تازه کنید.",
+  rate_limited: "تلاش بیش از حد.",
+  invalid_input: "اطلاعات نامعتبر.",
+  out_of_range: "مقدار خارج از محدوده مجاز.",
+  unauthenticated: "نشست منقضی شده است.",
+};
+
+let csrf = "";
+function setCsrf(v: string) { csrf = v ?? ""; }
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = init?.method ?? "GET";
+  const headers: Record<string, string> = {};
+  if (method !== "GET") { headers["content-type"] = "application/json"; if (csrf) headers["x-csrf"] = csrf; }
+  const res = await fetch("/api" + path, { ...init, method, headers, credentials: "include" });
+  const body = await res.json().catch(() => null);
+  if (!body?.ok) throw new Error(ERROR_FA[body?.error] ?? body?.error ?? "خطای نامشخص");
+  return body.data;
+}
+
+function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(() => {
+    fn().then((d) => { setData(d); setErr(""); }).catch((e) => setErr(String(e.message ?? e)));
+  }, deps);
+  useEffect(() => { load(); }, [load]);
+  return { data, err, reload: load };
+}
+
+/* ------------------------------------------------------------- setup */
+
+function Setup({ onDone }: { onDone: () => void }) {
+  const [token, setToken] = useState("");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [secret] = useState(() => newTotpSecret());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (password.length < 10 || password !== confirm) { setErr("گذرواژه حداقل ۱۰ کاراکتر و تکرار آن یکسان باشد."); return; }
+    setBusy(true); setErr("");
+    try {
+      const params = await api<{ salt: string; iterations: number }>(`/auth/params?email=${encodeURIComponent(email)}`);
+      const authKey = await deriveAuthKey(password, params.salt, params.iterations);
+      await api("/setup", {
+        method: "POST",
+        body: JSON.stringify({ token, email, displayName: name, salt: params.salt, iterations: params.iterations, authKey, totpSecret: secret }),
+      });
+      onDone();
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  }
+
+  const uri = `otpauth://totp/DOMINION:${encodeURIComponent(email || "admin")}?secret=${secret}&issuer=DOMINION&algorithm=SHA1&digits=6&period=30`;
+
+  return (
+    <div className="wrap">
+      <div className="center">
+        <div className="card">
+          <h1 style={{ fontSize: 20, marginBottom: 4 }}>راه‌اندازی DOMINION CONTROL</h1>
+          <p className="sub" style={{ marginBottom: 14 }}>
+            این صفحه فقط یک‌بار و تا پیش از ساخت نخستین مدیر فعال است. توکن یک‌بارمصرف را از فایل امن محلی بگیرید.
+          </p>
+          <form onSubmit={submit}>
+            <div className="field"><label>توکن راه‌اندازی</label><input className="input" value={token} onChange={(e) => setToken(e.target.value)} dir="ltr" autoComplete="off" /></div>
+            <div className="field"><label>ایمیل مدیر</label><input className="input" value={email} onChange={(e) => setEmail(e.target.value)} type="email" dir="ltr" /></div>
+            <div className="field"><label>نام نمایشی</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
+            <div className="field"><label>گذرواژه (حداقل ۱۰ کاراکتر)</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+            <div className="field"><label>تکرار گذرواژه</label><input className="input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></div>
+            <div className="field">
+              <label>کلید تأیید دومرحله‌ای (TOTP)</label>
+              <div className="code">{secret}</div>
+              <p className="hint" style={{ marginTop: 6 }}>این کلید را همین حالا در برنامه Authenticator ثبت کنید. بعد از ساخت، دیگر نمایش داده نمی‌شود.</p>
+              <div className="code" style={{ fontSize: 10, letterSpacing: 0 }}>{uri}</div>
+            </div>
+            {err && <div className="err">{err}</div>}
+            <button className="btn primary" style={{ width: "100%", marginTop: 10 }} disabled={busy}>{busy ? "در حال ساخت…" : "ساخت مدیر ارشد"}</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------- login */
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [totp, setTotp] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr("");
+    try {
+      const params = await api<{ salt: string; iterations: number }>(`/auth/params?email=${encodeURIComponent(email)}`);
+      const authKey = await deriveAuthKey(password, params.salt, params.iterations);
+      const data = await api<{ csrf: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, authKey, totp }) });
+      setCsrf(data.csrf);
+      onDone();
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  }
+
+  return (
+    <div className="wrap">
+      <div className="center">
+        <div className="card">
+          <h1 style={{ fontSize: 20, marginBottom: 4 }}>DOMINION CONTROL</h1>
+          <p className="sub" style={{ marginBottom: 14 }}>ورود مدیران — گذرواژه + کد دومرحله‌ای</p>
+          <form onSubmit={submit}>
+            <div className="field"><label>ایمیل</label><input className="input" value={email} onChange={(e) => setEmail(e.target.value)} type="email" dir="ltr" autoComplete="username" /></div>
+            <div className="field"><label>گذرواژه</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></div>
+            <div className="field"><label>کد ۶ رقمی</label><input className="input" value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" dir="ltr" autoComplete="one-time-code" /></div>
+            {err && <div className="err">{err}</div>}
+            <button className="btn primary" style={{ width: "100%", marginTop: 10 }} disabled={busy}>{busy ? "…" : "ورود"}</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------- dashboard */
+
+interface Overview {
+  users: number; owned: number; unowned: number; treasury: number;
+  market24h: { volume: number; trades: number }; construction: number; research: number;
+  audits: { id: number; action: string; target: string; reason: string; created_at: string }[];
+}
+
+export function App() {
+  const [mode, setMode] = useState<"loading" | "setup" | "login" | "app">("loading");
+  const [tab, setTab] = useState("overview");
+  const [nonce, setNonce] = useState(0);
+
+  const boot = useCallback(async () => {
+    try {
+      const [me, status] = await Promise.all([
+        api<{ admin: any; csrf?: string }>("/me"),
+        api<{ needsSetup: boolean }>("/setup/status"),
+      ]);
+      if (status.needsSetup) { setMode("setup"); return; }
+      if (!me.admin) { setMode("login"); return; }
+      setCsrf(me.csrf ?? "");
+      setMode("app");
+    } catch {
+      setMode("login");
+    }
+  }, []);
+
+  useEffect(() => { boot(); }, [boot, nonce]);
+
+  if (mode === "loading") return <div className="wrap"><p className="sub">در حال بارگذاری…</p></div>;
+  if (mode === "setup") return <Setup onDone={() => setNonce((n) => n + 1)} />;
+  if (mode === "login") return <Login onDone={() => setNonce((n) => n + 1)} />;
+
+  return (
+    <div>
+      <header className="top">
+        <div className="mark">DC</div>
+        <div><div className="name">DOMINION CONTROL</div><div className="subname">مرکز عملیات بازی</div></div>
+        <div className="spacer" />
+        <button className="btn sm ghost" onClick={async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); setNonce((n) => n + 1); }}>خروج</button>
+      </header>
+      <div className="wrap">
+        <div className="tabs">
+          {([["overview", "نمای کلی"], ["users", "کاربران"], ["countries", "کشورها"], ["config", "پیکربندی"], ["audit", "گزارش حسابرسی"]] as [string, string][]).map(([k, fa]) => (
+            <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{fa}</button>
+          ))}
+        </div>
+        {tab === "overview" && <OverviewTab />}
+        {tab === "users" && <UsersTab />}
+        {tab === "countries" && <CountriesTab />}
+        {tab === "config" && <ConfigTab />}
+        {tab === "audit" && <AuditTab />}
+      </div>
+    </div>
+  );
+}
+
+function OverviewTab() {
+  const { data, err, reload } = useAsync<Overview>(() => api("/overview"), []);
+  if (err) return <div className="err">{err}</div>;
+  if (!data) return <p className="sub">…</p>;
+  return (
+    <div className="grid g4">
+      <div className="card"><div className="k">کاربران</div><div className="big num">{data.users}</div></div>
+      <div className="card"><div className="k">کشورهای فعال</div><div className="big num">{data.owned} / {data.owned + data.unowned}</div></div>
+      <div className="card"><div className="k">خزانه کل</div><div className="big num">{(data.treasury / 100 / 1e9).toFixed(1)}B</div></div>
+      <div className="card"><div className="k">معاملات ۲۴س</div><div className="big num">{data.market24h.trades}</div></div>
+      <div className="card"><div className="k">ساخت فعال</div><div className="big num">{data.construction}</div></div>
+      <div className="card"><div className="k">پژوهش فعال</div><div className="big num">{data.research}</div></div>
+      <div className="card" style={{ gridColumn: "span 2" }}>
+        <h3>آخرین اقدامات مدیریتی</h3>
+        {data.audits.length === 0 && <p className="sub">هنوز اقدامی ثبت نشده است.</p>}
+        {data.audits.map((a) => (
+          <div key={a.id} style={{ borderTop: "1px solid var(--line)", padding: "6px 0", fontSize: 12 }}>
+            <b>{a.action}</b> · {a.target} <span className="hint">— {a.reason}</span>
+          </div>
+        ))}
+        <button className="btn sm ghost" style={{ marginTop: 8 }} onClick={reload}>به‌روزرسانی</button>
+      </div>
+    </div>
+  );
+}
+
+function UsersTab() {
+  const [q, setQ] = useState("");
+  const { data, err, reload } = useAsync<{ users: any[] }>(() => api(`/users?q=${encodeURIComponent(q)}`), [q]);
+  async function setStatus(id: number, status: string) {
+    const reason = prompt("دلیل این تغییر وضعیت (حداقل ۵ کاراکتر):");
+    if (!reason || reason.length < 5) return;
+    try { await api(`/users/${id}/status`, { method: "POST", body: JSON.stringify({ status, reason }) }); reload(); }
+    catch (e: any) { alert(e.message); }
+  }
+  return (
+    <div className="card">
+      <div className="field"><input className="input" placeholder="جست‌وجوی شناسه یا نام…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      {err && <div className="err">{err}</div>}
+      <table className="table">
+        <thead><tr><th>#</th><th>شناسه</th><th>کشور</th><th>خزانه</th><th>وضعیت</th><th>اقدام</th></tr></thead>
+        <tbody>
+          {data?.users.map((u) => (
+            <tr key={u.id}>
+              <td className="num">{u.id}</td>
+              <td><b dir="ltr">{u.handle}</b><div className="hint">{u.display_name}</div></td>
+              <td>{u.country ?? "—"}</td>
+              <td className="num">{u.treasury == null ? "—" : (u.treasury / 100 / 1e9).toFixed(1) + "B"}</td>
+              <td><span className={`pill ${u.status === "active" ? "ok" : "bad"}`}>{u.status}</span></td>
+              <td>
+                {u.status === "active"
+                  ? <button className="btn sm danger" onClick={() => setStatus(u.id, "suspended")}>تعلیق</button>
+                  : <button className="btn sm ghost" onClick={() => setStatus(u.id, "active")}>فعال‌سازی</button>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CountriesTab() {
+  const { data, err } = useAsync<{ countries: any[] }>(() => api("/countries"), []);
+  if (err) return <div className="err">{err}</div>;
+  return (
+    <div className="card">
+      <table className="table">
+        <thead><tr><th>کشور</th><th>فرمانده</th><th>GDP</th><th>خزانه</th><th>پایداری</th></tr></thead>
+        <tbody>
+          {data?.countries.map((c) => (
+            <tr key={c.id}>
+              <td>{c.name_fa}</td>
+              <td dir="ltr">{c.owner}</td>
+              <td className="num">{(c.gdp / 1e9).toFixed(0)}B</td>
+              <td className="num">{c.treasury == null ? "—" : (c.treasury / 100 / 1e9).toFixed(1) + "B"}</td>
+              <td className="num">{c.stability_bp == null ? "—" : (c.stability_bp / 100).toFixed(0) + "%"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {data?.countries.length === 0 && <p className="sub">هنوز کشوری تحت حاکمیت بازیکن نیست.</p>}
+    </div>
+  );
+}
+
+function ConfigTab() {
+  const { data, err, reload } = useAsync<{ config: any[] }>(() => api("/config"), []);
+  async function edit(key: string, current: string) {
+    const value = prompt(`مقدار جدید برای ${key}:`, current);
+    if (!value) return;
+    const reason = prompt("دلیل تغییر:");
+    if (!reason || reason.length < 5) return;
+    try { await api("/config", { method: "POST", body: JSON.stringify({ key, value: Number(value), reason }) }); reload(); }
+    catch (e: any) { alert(e.message); }
+  }
+  return (
+    <div className="card">
+      <h3>پارامترهای قابل تنظیم</h3>
+      {err && <div className="err">{err}</div>}
+      <table className="table">
+        <thead><tr><th>کلید</th><th>مقدار</th><th>آخرین تغییر</th><th></th></tr></thead>
+        <tbody>
+          {data?.config.map((c) => (
+            <tr key={c.key}>
+              <td dir="ltr">{c.key}</td>
+              <td className="num">{c.value}</td>
+              <td className="hint">{new Date(c.updatedAt).toLocaleString("fa-IR")}</td>
+              <td><button className="btn sm ghost" onClick={() => edit(c.key, c.value)}>ویرایش</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="hint" style={{ marginTop: 8 }}>تغییرات با دلیل ثبت و در گزارش حسابرسی نگه‌داری می‌شوند. محدوده‌ها روی سرور اعتبارسنجی می‌شوند.</p>
+    </div>
+  );
+}
+
+function AuditTab() {
+  const { data, err } = useAsync<{ audit: any[] }>(() => api("/audit"), []);
+  if (err) return <div className="err">{err}</div>;
+  return (
+    <div className="card">
+      <table className="table">
+        <thead><tr><th>#</th><th>مدیر</th><th>اقدام</th><th>هدف</th><th>دلیل</th><th>زمان</th></tr></thead>
+        <tbody>
+          {data?.audit.map((a) => (
+            <tr key={a.id}>
+              <td className="num">{a.id}</td>
+              <td dir="ltr">{a.email}</td>
+              <td>{a.action}</td>
+              <td dir="ltr">{a.target}</td>
+              <td className="hint">{a.reason}</td>
+              <td className="hint">{new Date(a.created_at).toLocaleString("fa-IR")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

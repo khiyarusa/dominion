@@ -1,0 +1,60 @@
+# WORLD WAR III: DOMINION
+
+Persistent, human-owned geopolitical strategy. One world. No turns. No NPCs.
+
+- **Player:** https://dominion-player.z-e-u-s-r2oat3.workers.dev
+- **Admin (independent):** https://dominion-admin.z-e-u-s-r2oat3.workers.dev
+- **Status:** Stage 1 deployed on Cloudflare Free Tier (D1 + Workers, $0/month).
+- **Owner directive applied:** fully free, Cloudflare-only, portable to MySQL/VPS later.
+
+## Documents
+
+| Document | Contents |
+| --- | --- |
+| [STAGE_1_REPORT.md](docs/STAGE_1_REPORT.md) | What is built, test output, screenshots, admin hand-over, limitations |
+| [FREE_TIER_ARCHITECTURE.md](docs/FREE_TIER_ARCHITECTURE.md) | D1/client-KDF/workers.dev deviations and the MySQL/VPS migration path |
+| [PROJECT_STATE.md](docs/PROJECT_STATE.md) | Living checklist |
+| [GDD.md](docs/GDD.md) | Full game design (economy, construction, research, war, diplomacy) |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Target architecture (Workers + VPS parity) |
+| [DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md) | Target MySQL schema (≈95 tables) |
+| [ADMIN_SPECIFICATION.md](docs/ADMIN_SPECIFICATION.md) | DOMINION CONTROL specification |
+| [UI_UX_SPECIFICATION.md](docs/UI_UX_SPECIFICATION.md) | Design system, RTL, screens, budgets |
+| [SECURITY_PLAN.md](docs/SECURITY_PLAN.md) | Threat model and controls |
+| [DEPLOYMENT_PLAN.md](docs/DEPLOYMENT_PLAN.md) | Environments, CI/CD, rollback, VPS |
+| [IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) | Five stages |
+| [DISCOVERY_REPORT.md](docs/DISCOVERY_REPORT.md) | Initial audit and blocker list |
+
+## Repository layout
+
+```
+apps/player-worker   Hono API + static assets + D1 (Cloudflare)
+apps/web             React 19 + Vite, RTL-first player UI
+apps/admin-worker    separate Hono API, separate cookie/session/audit
+apps/admin-web       separate React admin console
+packages/core        pure domain, data, contracts, auth primitives
+scripts/             data import, seed generation, smoke test, screenshots
+docs/                product + engineering documentation
+```
+
+## Local development
+
+```bash
+export PATH="$HOME/.local/opt/node-v22.23.5-linux-x64/bin:$PATH"
+pnpm install
+cd apps/player-worker
+npx wrangler d1 execute dominion-db --local --file=migrations/0001_init.sql
+npx wrangler d1 execute dominion-db --local --file=migrations/0002_countries.sql
+npx wrangler dev --local --port 8787     # API + built assets
+pnpm --filter @dominion/web dev          # Vite on :5173 (proxy /api)
+```
+
+Secrets for local dev live in `apps/player-worker/.dev.vars` (git-ignored). Never commit
+`.secrets.env`, `.dev.vars`, R2 keys or Cloudflare tokens.
+
+## Principles enforced in code
+
+- One country per user and one owner per country (DB unique index + conditional claim).
+- Unowned countries are never simulated: no state, no production, no market orders.
+- All money/resource mutations are integer, server-side, transactional, and idempotent.
+- The client sends commands; it never sends balances, results or timestamps that matter.
+- The admin plane is a different origin, Worker, cookie and session table.

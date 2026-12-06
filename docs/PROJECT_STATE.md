@@ -1,0 +1,44 @@
+# PROJECT STATE
+
+Last updated: 2026-12-06
+
+## Phase
+
+- [x] Discovery and architecture documents
+- [x] Owner directive: fully free, Cloudflare-only (D1 + Workers Free)
+- [x] Stage 1 — foundation, identity, country data, command centre, economy, construction,
+      research, market, news/rankings, independent admin console, deployment
+- [ ] Stage 2 — world cron + daily settlement, full catalogues, deeper economy, admin controls
+- [ ] Stage 3 — military, territory, diplomacy, alliances
+- [ ] Stage 4 — WebSockets/presence, notifications, chat, event builder, analytics
+- [ ] Stage 5 — hardening, load, visual QA, launch
+
+## Live
+
+| Surface | URL |
+| --- | --- |
+| Player | https://dominion-player.z-e-u-s-r2oat3.workers.dev |
+| Admin | https://dominion-admin.z-e-u-s-r2oat3.workers.dev |
+
+Cloudflare resources: D1 `dominion-db` (57904eae-5f1e-4ef9-9dcc-ad4f67944635), Workers
+`dominion-player`, `dominion-admin`. No paid plan, no domain, no R2, no Queues.
+
+## Environment facts (verified)
+
+- Node v22.23.5, pnpm 9.15.0, Wrangler 4.51.0 pinned.
+- Local MySQL 8.4.7 exists but is unused by this app (free-tier decision).
+- Playwright-core + headless Chromium available for visual QA after a local library bootstrap.
+- 196 countries seeded from mledoze/countries (ODbL), World Bank WDI (CC BY 4.0), flagcdn.
+
+## Security notices
+
+- The Cloudflare API token and R2 key pair supplied in the brief are **compromised**; rotate them.
+- Production secrets live only in Worker Secrets. `.secrets.env` (mode 600) and `.dev.vars` are
+  git-ignored and must never be committed.
+- The one-time admin bootstrap token is outside the repository at
+  `/home/amin/dominion-admin-bootstrap.txt`; delete it after setup.
+
+## Next action
+
+Owner completes admin setup (TOTP), then Stage 2 starts with the world cron, daily fiscal settlement
+and the full building/research catalogues.
